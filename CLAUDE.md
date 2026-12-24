@@ -29,7 +29,8 @@ I'm building this to learn the ins and outs, not only to get a finished app.
 ## Printer interfaces
 
 All three are served by the printer over TLS. The login is user `bblp` plus the LAN access code, sent
-once per connection. Ports and certificates were checked on the real printer; logins not yet.
+once per connection. Ports and certificates were checked on the real printer. Of the logins, only
+MQTT has been tested; camera and FTPS have not.
 
 | Port | Protocol | Used for |
 |---|---|---|
@@ -41,6 +42,18 @@ once per connection. Ports and certificates were checked on the real printer; lo
   updates. Avoid repeating it more than every 5 minutes.
 - The certificate is issued by Bambu's private `BBL CA`, and its name is the printer's serial number,
   not its IP address. Validate both before sending the access code. Never disable certificate checks.
+
+### Observed on the real printer (MQTT, 2026-12-25, `spike/mqtt_login.py`)
+
+- The hand-written CONNECT, SUBSCRIBE and `pushall` PUBLISH packets (QoS 0) were accepted.
+- The first report after `pushall` was about 4.7 KB with 63 fields under `print`; later ones were about
+  120-145 bytes with 4-5 fields.
+- One attempt with a wrong code (10 characters instead of 8) got no CONNACK: the printer closed the
+  connection. Seen once, so treat "closed right after CONNECT" as a likely bad code, not a certain one.
+- Reports can stop for 10 seconds or more. The client needs PINGREQ to tell a quiet printer from a
+  dead connection.
+- The certificate has the serial only in the subject CN, so the name check has to be done by hand.
+  Python 3.13+ also needs `VERIFY_X509_STRICT` cleared for this CA.
 
 Protocol reference: https://github.com/Doridian/OpenBambuAPI
 
