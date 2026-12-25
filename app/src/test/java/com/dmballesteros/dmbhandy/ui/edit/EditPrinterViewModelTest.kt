@@ -1,0 +1,147 @@
+package com.dmballesteros.dmbhandy.ui.edit
+
+import androidx.lifecycle.SavedStateHandle
+import com.dmballesteros.dmbhandy.data.profile.AccessCodeResult
+import com.dmballesteros.dmbhandy.data.profile.PrinterProfile
+import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
+import com.dmballesteros.dmbhandy.data.profile.ProfileField
+import com.dmballesteros.dmbhandy.data.profile.SaveResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.security.GeneralSecurityException
+
+private const val SERIAL = "01P00A000000000"
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class EditPrinterViewModelTest {
+    private val repository = FakeRepository()
+
+    @Before
+    fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private fun addForm() = EditPrinterViewModel(SavedStateHandle(), repository)
+
+    private fun editForm(id: Long = 1) =
+        EditPrinterViewModel(SavedStateHandle(mapOf("profileId" to id)), repository)
+
+    private fun EditPrinterViewModel.fillIn() {
+        onFieldChange(ProfileField.Name, "Garage ")
+        onFieldChange(ProfileField.Host, " 10.0.0.5 ")
+        onFieldChange(ProfileField.Serial, "$SERIAL ")
+        onFieldChange(ProfileField.AccessCode, "12345678 ")
+    }
+
+    @Test
+    fun `an empty form shows every error and saves nothing`() {
+        val form = addForm().apply { save() }
+
+        assertEquals(ProfileField.entries.toSet(), form.state.value.invalidFields)
+        assertTrue(repository.calls.isEmpty())
+    }
+
+    @Test
+    fun `changing a field clears only its own error`() {
+        val form = addForm().apply { save() }
+
+        form.onFieldChange(ProfileField.Name, "G")
+
+        assertEquals(ProfileField.entries.toSet() - ProfileField.Name, form.state.value.invalidFields)
+    }
+
+    @Test
+    fun `adding trims the values, saves and finishes`() {
+        val form = addForm().apply { fillIn(); save() }
+
+        assertEquals(listOf("add Garage 10.0.0.5 $SERIAL 12345678"), repository.calls)
+        assertTrue(form.state.value.isDone)
+    }
+
+    @Test
+    fun `a duplicate serial keeps the form open until the serial changes`() {
+        repository.result = SaveResult.SerialAlreadySaved
+        val form = addForm().apply { fillIn(); save() }
+
+        assertTrue(form.state.value.serialAlreadySaved)
+        assertFalse(form.state.value.isDone)
+
+        form.onFieldChange(ProfileField.Serial, "01P00B000000000")
+        assertFalse(form.state.value.serialAlreadySaved)
+    }
+
+    @Test
+    fun `editing loads the profile without its code, and a blank code is sent as null`() {
+        val form = editForm()
+        assertEquals("Saved", form.state.value.name)
+        assertEquals("", form.state.value.accessCode)
+
+        form.onFieldChange(ProfileField.Host, "10.0.0.9")
+        form.save()
+
+        assertEquals(listOf("update 1 Saved 10.0.0.9 $SERIAL null"), repository.calls)
+    }
+
+    @Test
+    fun `editing can replace the code`() {
+        editForm().apply { onFieldChange(ProfileField.AccessCode, "87654321"); save() }
+
+        assertEquals(listOf("update 1 Saved 10.0.0.5 $SERIAL 87654321"), repository.calls)
+    }
+
+    @Test
+    fun `editing a profile that is gone closes the form`() = assertTrue(editForm(id = 99).state.value.isDone)
+
+    @Test
+    fun `an encryption failure is shown and can be retried`() {
+        repository.failure = GeneralSecurityException()
+        val form = addForm().apply { fillIn(); save() }
+        assertTrue(form.state.value.encryptionFailed)
+
+        repository.failure = null
+        form.save()
+        assertTrue(form.state.value.isDone)
+    }
+
+    @Test
+    fun `printing the state does not reveal the code`() {
+        val form = addForm().apply { fillIn() }
+        assertFalse("12345678" in form.state.value.toString())
+    }
+}
+
+private class FakeRepository : PrinterProfileRepository {
+    val calls = mutableListOf<String>()
+    var result = SaveResult.Saved
+    var failure: Exception? = null
+    private val saved = PrinterProfile(1, "Saved", "10.0.0.5", SERIAL)
+
+    override val profiles = flowOf(listOf(saved))
+    override suspend fun get(id: Long) = saved.takeIf { it.id == id }
+
+    override suspend fun add(name: String, host: String, serial: String, accessCode: String) =
+        record("add $name $host $serial $accessCode")
+
+    override suspend fun update(profile: PrinterProfile, newAccessCode: String?) =
+        record("update ${profile.id} ${profile.name} ${profile.host} ${profile.serial} $newAccessCode")
+
+    override suspend fun delete(id: Long) = Unit
+    override suspend fun accessCode(id: Long) = AccessCodeResult.MustReenter
+
+    private fun record(call: String): SaveResult {
+        failure?.let { throw it }
+        calls += call
+        return result
+    }
+}
