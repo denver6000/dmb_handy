@@ -1,12 +1,12 @@
 package com.dmballesteros.dmbhandy.data.profile
 
-import com.dmballesteros.dmbhandy.data.security.SecretCipher
+import com.dmballesteros.dmbhandy.data.security.Encrypter
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 
 class RoomPrinterProfileRepository @Inject constructor(
     private val dao: ProfileDao,
-    private val cipher: SecretCipher,
+    private val encrypter: Encrypter,
 ) : PrinterProfileRepository {
 
     override val profiles: Flow<List<PrinterProfile>>

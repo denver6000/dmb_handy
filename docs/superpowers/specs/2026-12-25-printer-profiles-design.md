@@ -87,10 +87,11 @@ Codes are not limited to digits, because we have only seen one printer's.
 
 ```text
 HomeScreen / EditScreen -> ViewModel -> PrinterProfileRepository -> ProfileDao (Room)
-                                                                 -> SecretCipher (Keystore)
+                                                                 -> Encrypter (Keystore)
 ```
 
-- `SecretCipher` is an interface with `encrypt` and `decrypt`, so tests can use a fake one.
+- `Encrypter` is an interface with `encrypt` and `decrypt`. `AesGcmEncrypter` implements it, and
+  creates and saves its own key in Keystore. Tests override `key()` to run it on the PC.
 - `PrinterProfileRepository`:
   - `profiles: Flow<List<PrinterProfile>>`
   - `suspend fun get(id): PrinterProfile?`
@@ -117,7 +118,7 @@ HomeScreen / EditScreen -> ViewModel -> PrinterProfileRepository -> ProfileDao (
 
 ## Testing
 
-- On the PC: validation, and the repository with a fake DAO and fake cipher.
+- On the PC: validation, and the repository with a fake DAO and fake encrypter.
 - On an emulator or phone: the unique serial rule in Room, and real Keystore encryption: the round
   trip, two encryptions of the same code differing, and tampered bytes being rejected.
 

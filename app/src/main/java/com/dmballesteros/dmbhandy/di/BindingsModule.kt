@@ -2,8 +2,8 @@ package com.dmballesteros.dmbhandy.di
 
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
 import com.dmballesteros.dmbhandy.data.profile.RoomPrinterProfileRepository
-import com.dmballesteros.dmbhandy.data.security.KeystoreSecretCipher
-import com.dmballesteros.dmbhandy.data.security.SecretCipher
+import com.dmballesteros.dmbhandy.data.security.AesGcmEncrypter
+import com.dmballesteros.dmbhandy.data.security.Encrypter
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -20,5 +20,5 @@ interface BindingsModule {
 
     @Binds
     @Singleton
-    fun bindSecretCipher(impl: KeystoreSecretCipher): SecretCipher
+    fun bindEncrypter(impl: AesGcmEncrypter): Encrypter
 }
