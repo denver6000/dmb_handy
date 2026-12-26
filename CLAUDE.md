@@ -40,6 +40,10 @@ I'm building this to learn the ins and outs, not only to get a finished app.
 - The print in the scene has its real form, taken from the G-code (`data/gcode/`): the outer walls of each layer,
   stacked. Progress is the share of filament laid down, found from the layer and the printer's percentage. Without
   the file, fall back to the printer's percentage and no form.
+- Draw the Workshop with SceneView, which uses Google's Filament engine, in `ui/workshop/`. SceneView 4.82.1 needs
+  Kotlin 2.4, so `build.gradle.kts` overrides the older Kotlin that the Android plugin brings.
+- The print is one mesh with its layers stored from the bottom up. Showing fewer layers means drawing only the
+  first part of it. The debug build has a second icon, "Handy 3D test", which never contacts a printer.
 
 ## Printer interfaces
 
