@@ -102,4 +102,15 @@ class WorkshopLayoutTest {
             assertEquals(i, nearestSpot(spots, view.underFinger(x, y) - Point3(0f, 0f, 23f)))
         }
     }
+
+    @Test
+    fun `a new printer fits between the header and its panel, also above the keyboard`() {
+        for (bottom in listOf(560f, 300f)) for (spot in spotsFor(2, emptySet())) {
+            val view = camera(room.copy(zoom = 1f, yaw = 0.3f), focusOnNew(spot.at, 90f, bottom, WIDTH, HEIGHT))
+            for (x in listOf(-19.5f, 19.5f)) for (y in listOf(-19.5f, 19.5f)) for (z in listOf(0f, 46f)) {
+                val (across, down) = view.project(spot.at + Point3(x, y, z))!!
+                assertTrue("$across, $down above $bottom", down in 90f..bottom && across in 0f..WIDTH)
+            }
+        }
+    }
 }

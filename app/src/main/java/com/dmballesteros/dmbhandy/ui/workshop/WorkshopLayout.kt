@@ -123,6 +123,19 @@ internal fun focusOn(spot: Point3, hasAms: Boolean, isLite: Boolean): Focus {
     )
 }
 
+/**
+ * Looks at a printer that is being added, in the part of the screen that its panel leaves free: from [top] to
+ * [bottom], in pixels. When the keyboard pushes the panel up, the camera steps back so the printer still fits.
+ */
+internal fun focusOnNew(spot: Point3, top: Float, bottom: Float, width: Float, height: Float): Focus {
+    val scale = min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT)
+    val room = ((bottom - top) / scale).coerceAtLeast(60f)
+    // 60 cm is the printer and some space around it. 700 is how strongly the camera enlarges up close.
+    val view = NearView(0f, 23f, max(190f, 700 * 60 / room), (top + bottom) / 2 / height * DESIGN_HEIGHT)
+    val plain = focusOn(spot, hasAms = false, isLite = false)
+    return Focus(spot, plain.side, view, view, plain.print, null, emptyList())
+}
+
 /** A panel's middle and the direction it faces, or something in between while going from one to the other. */
 internal data class Aim(val center: Point3, val facing: Point3)
 

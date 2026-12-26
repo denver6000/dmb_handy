@@ -5,6 +5,7 @@
     <application>
         <activity
             android:name=".workshoptest.SceneTestActivity"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true"
             android:label="Handy 3D test"
             android:taskAffinity=".workshoptest"

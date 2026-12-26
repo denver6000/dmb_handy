@@ -44,7 +44,10 @@ I'm building this to learn the ins and outs, not only to get a finished app.
   Kotlin 2.4, so `build.gradle.kts` overrides the older Kotlin that the Android plugin brings.
 - The Workshop is the home screen, and follows the approved design boards closely: shapes, camera and colours in
   `ui/workshop/` are ported from them. The scene has no lights. Every shape has flat colours that already include the
-  shading. Ask before changing the look. The add-printer screen has no approved design yet.
+  shading. Ask before changing the look.
+- Adding a printer happens in the room, on the free spot that was tapped. A panel asks one question at a time, with a
+  picture of the printer's own screen. The serial comes first, as it tells which printer to draw. The menu paths in
+  `FindIt.kt` come from SimplyPrint's guide of June 2026 and haven't been compared with real printers.
 - SceneView mixes see-through colours as real light, so a faint glow looks much weaker than in a design. Paint the
   mixed colour instead, like `LampLight` does.
 - Pause, Stop and Light are drawn but switched off, as they don't send anything yet.

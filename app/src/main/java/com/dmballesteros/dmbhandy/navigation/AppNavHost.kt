@@ -14,7 +14,7 @@ fun AppNavHost() {
     NavHost(navController, startDestination = HomeRoute) {
         composable<HomeRoute> {
             // TODO: edit and delete a printer from here
-            WorkshopScreen(onAddPrinter = { navController.navigate(EditPrinterRoute()) })
+            WorkshopScreen()
         }
         composable<EditPrinterRoute> {
             EditPrinterScreen(onDone = navController::popBackStack)

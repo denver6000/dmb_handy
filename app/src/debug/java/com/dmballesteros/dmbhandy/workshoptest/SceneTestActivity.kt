@@ -8,10 +8,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.SavedStateHandle
 import com.dmballesteros.dmbhandy.data.gcode.buildPrintMesh
 import com.dmballesteros.dmbhandy.data.gcode.readPrintFile
 import com.dmballesteros.dmbhandy.data.printer.AmsSlot
@@ -19,13 +21,20 @@ import com.dmballesteros.dmbhandy.data.printer.AmsStatus
 import com.dmballesteros.dmbhandy.data.printer.AmsUnit
 import com.dmballesteros.dmbhandy.data.printer.PrinterModel
 import com.dmballesteros.dmbhandy.data.printer.PrinterStatus
+import com.dmballesteros.dmbhandy.data.profile.AccessCodeResult
+import com.dmballesteros.dmbhandy.data.profile.PrinterProfile
+import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
+import com.dmballesteros.dmbhandy.data.profile.SaveResult
+import com.dmballesteros.dmbhandy.ui.edit.EditPrinterViewModel
 import com.dmballesteros.dmbhandy.ui.printer.ConnectionStatus
 import com.dmballesteros.dmbhandy.ui.printer.PrintViewState
 import com.dmballesteros.dmbhandy.ui.printer.PrinterUiState
 import com.dmballesteros.dmbhandy.ui.theme.DMBHandyTheme
+import com.dmballesteros.dmbhandy.ui.workshop.AddActions
 import com.dmballesteros.dmbhandy.ui.workshop.PrinterPage
 import com.dmballesteros.dmbhandy.ui.workshop.Workshop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -61,8 +70,31 @@ class SceneTestActivity : ComponentActivity() {
                 PrintViewState.Ready(shape, mesh)
             }
         }
-        Workshop(samplePrinters(print), places, onSavePlaces = { places = it }, onAddPrinter = {}, startAt = near, onFrame = frames::add)
+        val store = remember { PretendStore() }
+        val form = remember { EditPrinterViewModel(SavedStateHandle(), store) }
+        val state by form.state.collectAsState()
+        val added = store.profiles.collectAsState().value.map {
+            PrinterPage(it.id, it.name, PrinterModel.fromSerial(it.serial), PrinterUiState(status = ConnectionStatus.Connecting))
+        }
+        Workshop(
+            samplePrinters(print) + added, places, onSavePlaces = { places = it }, form = state,
+            addActions = remember { AddActions(form::reset, form::onFieldChange, form::next, form::back) }, startAt = near, onFrame = frames::add,
+        )
     }
+}
+
+/** Keeps added printers only while this screen is open, and forgets their access code right away. */
+private class PretendStore : PrinterProfileRepository {
+    override val profiles = MutableStateFlow(emptyList<PrinterProfile>())
+
+    override suspend fun get(id: Long) = profiles.value.find { it.id == id }
+    override suspend fun add(name: String, host: String, serial: String, accessCode: String): SaveResult {
+        profiles.value += PrinterProfile(100L + profiles.value.size, name, host, serial)
+        return SaveResult.Saved
+    }
+    override suspend fun update(profile: PrinterProfile, newAccessCode: String?) = SaveResult.Saved
+    override suspend fun delete(id: Long) = Unit
+    override suspend fun accessCode(id: Long) = AccessCodeResult.MustReenter
 }
 
 private fun samplePrinters(print: PrintViewState): List<PrinterPage> {

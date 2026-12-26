@@ -116,7 +116,7 @@ internal fun WorkshopScene(
         LampLight(roomDim)
         val free = remember { freeSpotShapes() }
         for (spot in freeSpots) key(spot.at) {
-            Painted(free, roomDim) { Place(spot.at) }
+            Painted(free, if (focusId == NEW_PRINTER) { { 0f } } else roomDim) { Place(spot.at) }
         }
         for (printer in printers) key(printer.id) {
             val isFocus = printer.id == focusId

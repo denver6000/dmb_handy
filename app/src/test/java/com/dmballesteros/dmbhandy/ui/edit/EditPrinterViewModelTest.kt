@@ -115,6 +115,47 @@ class EditPrinterViewModelTest {
     }
 
     @Test
+    fun `the questions come one at a time, and the last one saves`() {
+        val form = addForm()
+        fun answer(field: ProfileField, value: String) {
+            assertEquals(field, form.state.value.step)
+            form.next() // nothing filled in yet, so it stays
+            assertEquals(setOf(field), form.state.value.invalidFields)
+            form.onFieldChange(field, value)
+            form.next()
+        }
+        answer(ProfileField.Serial, "01p00b000000000")
+        answer(ProfileField.Host, "10.0.0.7")
+        answer(ProfileField.AccessCode, "12345678")
+        assertEquals("My P1S", form.state.value.name)
+        assertTrue(repository.calls.isEmpty())
+
+        form.next()
+        assertEquals(listOf("add My P1S 10.0.0.7 01P00B000000000 12345678"), repository.calls)
+        assertTrue(form.state.value.isDone)
+    }
+
+    @Test
+    fun `a serial that is already saved is refused at the first question`() {
+        val form = addForm().apply { onFieldChange(ProfileField.Serial, SERIAL.lowercase()); next() }
+
+        assertTrue(form.state.value.serialAlreadySaved)
+        assertEquals(ProfileField.Serial, form.state.value.step)
+    }
+
+    @Test
+    fun `going back keeps the answers, and starting again forgets them`() {
+        val form = addForm().apply { onFieldChange(ProfileField.Serial, "01P00B000000000"); next(); onFieldChange(ProfileField.Host, "10.0.0.7") }
+
+        assertTrue(form.back())
+        assertFalse(form.back())
+        assertEquals("10.0.0.7", form.state.value.host)
+
+        form.reset()
+        assertEquals(EditPrinterUiState(), form.state.value)
+    }
+
+    @Test
     fun `printing the state does not reveal the code`() {
         val form = addForm().apply { fillIn() }
         assertFalse("12345678" in form.state.value.toString())

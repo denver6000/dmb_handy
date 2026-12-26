@@ -47,10 +47,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -77,6 +77,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -94,6 +95,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dmballesteros.dmbhandy.R
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry.Direction
 import com.dmballesteros.dmbhandy.data.printer.PrinterModel
+import com.dmballesteros.dmbhandy.ui.edit.EditPrinterUiState
+import com.dmballesteros.dmbhandy.ui.edit.EditPrinterViewModel
 import com.dmballesteros.dmbhandy.ui.home.HomeViewModel
 import com.dmballesteros.dmbhandy.ui.printer.CameraState
 import com.dmballesteros.dmbhandy.ui.printer.LogLine
@@ -110,7 +113,9 @@ class PrinterActions(val retry: () -> Unit = {}, val retryCamera: () -> Unit = {
 
 /** The home page: every printer in one 3D room, each with its own live connection. */
 @Composable
-fun WorkshopScreen(onAddPrinter: () -> Unit, viewModel: HomeViewModel = hiltViewModel()) {
+fun WorkshopScreen(viewModel: HomeViewModel = hiltViewModel(), newPrinter: EditPrinterViewModel = hiltViewModel(key = "new printer")) {
+    val form by newPrinter.state.collectAsStateWithLifecycle()
+    val addActions = remember(newPrinter) { AddActions(newPrinter::reset, newPrinter::onFieldChange, newPrinter::next, newPrinter::back) }
     val profiles by viewModel.printers.collectAsStateWithLifecycle()
     val saved by viewModel.places.collectAsStateWithLifecycle()
     var watched by rememberSaveable { mutableStateOf<Long?>(null) } // only one camera at a time, as pictures use a lot of data
@@ -128,7 +133,7 @@ fun WorkshopScreen(onAddPrinter: () -> Unit, viewModel: HomeViewModel = hiltView
     LightSystemIcons()
     // The room is dark, whatever the phone's own setting is.
     DMBHandyTheme(darkTheme = true) {
-        Workshop(pages, saved, viewModel::savePlaces, onAddPrinter, onWatch = { watched = it }, actionsFor = { actions[it] ?: PrinterActions() })
+        Workshop(pages, saved, viewModel::savePlaces, form, addActions, onWatch = { watched = it }, actionsFor = { actions[it] ?: PrinterActions() })
     }
 }
 
@@ -139,7 +144,9 @@ internal fun Workshop(
     pages: List<PrinterPage>?,
     savedPlaces: Map<Long, Int>,
     onSavePlaces: (Map<Long, Int>) -> Unit,
-    onAddPrinter: () -> Unit,
+    /** The printer that is being added, if any. */
+    form: EditPrinterUiState = EditPrinterUiState(),
+    addActions: AddActions = AddActions(),
     onWatch: (Long?) -> Unit = {},
     actionsFor: (Long) -> PrinterActions = { PrinterActions() },
     /** For tests: the printer to start with. */
@@ -148,7 +155,7 @@ internal fun Workshop(
 ) {
     val printers = pages.orEmpty()
     val density = LocalDensity.current.density
-    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     var size by remember { mutableStateOf(IntSize.Zero) }
 
     var near by rememberSaveable { mutableStateOf(startAt) }
@@ -160,11 +167,31 @@ internal fun Workshop(
     var isArranging by rememberSaveable { mutableStateOf(false) }
     var isLogOpen by rememberSaveable { mutableStateOf(false) }
 
+    // Adding a printer: its spot, and which printers were there before, to recognise the new one.
+    var newSpot by rememberSaveable { mutableIntStateOf(0) }
+    var idsBefore by rememberSaveable { mutableStateOf<LongArray?>(null) }
+    val addedId = idsBefore?.let { before -> printers.firstOrNull { it.id !in before }?.id }
+    val newModel = PrinterModel.fromSerial(form.serial)
+    val panelTop = remember { mutableFloatStateOf(0f) }
+    val drop = remember { Animatable(1f) }
+    LaunchedEffect(newModel != null) {
+        drop.snapTo(1f)
+        if (newModel != null) drop.animateTo(0f, tween(500))
+    }
+
     val zoom = remember { Animatable(if (near == null) 0f else 1f) }
     val close = remember { Animatable(if (panel == null) 0f else 1f) }
     val towardsAms = remember { Animatable(if (panel == PanelName.Ams) 1f else 0f) }
     var turn by rememberSaveable { mutableFloatStateOf(0.12f) }
-    val places = remember(printers.map { it.id }, savedPlaces) { placesFor(printers.map { it.id }, savedPlaces) }
+    val places = remember(printers.map { it.id }, savedPlaces, addedId, newSpot) {
+        val known = if (addedId != null && addedId !in savedPlaces) savedPlaces + (addedId to newSpot) else savedPlaces
+        placesFor(printers.map { it.id }, known)
+    }
+    LaunchedEffect(addedId) {
+        if (addedId == null) return@LaunchedEffect
+        onSavePlaces(places)
+        addActions.reset()
+    }
     // Look from the side of the room that the printer isn't on. The even spots are on the left.
     var yaw by rememberSaveable { mutableFloatStateOf(if ((places[startAt] ?: 0) % 2 == 0) 0.16f else -0.16f) }
     var pitch by rememberSaveable { mutableFloatStateOf(0.07f) }
@@ -177,7 +204,7 @@ internal fun Workshop(
     val nowSpots by rememberUpdatedState(spots)
     val nowPlaces by rememberUpdatedState(places)
     val nowPrinters by rememberUpdatedState(printers)
-    fun spotOf(id: Long): Point3 = held?.takeIf { it.first == id }?.second ?: nowSpots[nowPlaces[id] ?: 0].at
+    fun spotOf(id: Long): Point3 = if (id == NEW_PRINTER) nowSpots[newSpot].at + Point3(0f, 0f, 25 * drop.value) else held?.takeIf { it.first == id }?.second ?: nowSpots[nowPlaces[id] ?: 0].at
 
     val page = printers.find { it.id == focusId }
     val focus = remember(focusId, places, spots, page?.hasAms, page?.isLite, page?.isOnline) {
@@ -185,10 +212,16 @@ internal fun Workshop(
     }
     val nowFocus by rememberUpdatedState(focus)
 
+    val statusBar = WindowInsets.statusBars.getTop(LocalDensity.current)
     fun camera(): RoomCamera {
         val width = size.width.coerceAtLeast(1).toFloat()
         val height = size.height.coerceAtLeast(1).toFloat()
-        val target = nowFocus
+        val headerBottom = statusBar + 64 * density
+        val target = if (focusId == NEW_PRINTER) {
+            focusOnNew(nowSpots[newSpot].at, headerBottom, panelTop.floatValue.takeIf { it > 0 } ?: (height * 0.5f), width, height)
+        } else {
+            nowFocus
+        }
         val aim = target?.let { f -> f.ams?.let { mix(f.print.aim, it.aim, ease(towardsAms.value)) } ?: f.print.aim }
         return roomCamera(width, height, levels, Look(turn, yaw, pitch, zoom.value, close.value), target, aim)
     }
@@ -207,7 +240,7 @@ internal fun Workshop(
         }
     }
 
-    LaunchedEffect(near) { onWatch(near) }
+    LaunchedEffect(near) { onWatch(near.takeIf { it != NEW_PRINTER }) }
     LaunchedEffect(near) { zoom.animateTo(if (near == null) 0f else 1f, tween(if (near == null) 600 else 800, easing = LinearEasing)) }
     LaunchedEffect(panel) {
         val goal = if (panel == PanelName.Ams) 1f else 0f
@@ -229,11 +262,28 @@ internal fun Workshop(
     fun leave() {
         when {
             isLogOpen -> isLogOpen = false
+            near == NEW_PRINTER -> {
+                focusManager.clearFocus() // or the keyboard opens again for the earlier question
+                if (!addActions.back()) {
+                    near = null
+                    addActions.reset()
+                }
+            }
             panel != null -> panel = null
             isVideoLarge -> isVideoLarge = false
             else -> { near = null; shownLayer = null }
         }
     }
+    fun startAdding(spot: Int) {
+        addActions.reset()
+        newSpot = spot
+        idsBefore = printers.map { it.id }.toLongArray()
+        panelTop.floatValue = 0f
+        enter(NEW_PRINTER)
+        yaw = if (nowSpots[spot].at.x < 0) 0.3f else -0.3f
+    }
+    // Saved, so step back and watch it connect.
+    LaunchedEffect(form.isDone) { if (form.isDone && near == NEW_PRINTER) near = null }
     fun moveTo(id: Long, spot: Int) {
         val new = nowPlaces.toMutableMap()
         val other = new.entries.find { it.value == spot && it.key != id }?.key
@@ -243,23 +293,32 @@ internal fun Workshop(
     }
     BackHandler(near != null || isLogOpen) { leave() }
     // The printer may have been deleted.
-    LaunchedEffect(printers, near) { if (pages != null && near != null && printers.none { it.id == near }) near = null }
+    LaunchedEffect(printers, near) { if (pages != null && near != null && near != NEW_PRINTER && printers.none { it.id == near }) near = null }
 
     fun printerAt(point: Offset): Long? = camera().let { view ->
         nowPrinters.find { view.isOn(point.x, point.y, spotOf(it.id), it.isOnline && it.hasAms, it.isLite) }?.id
     }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF2A3137)).onSizeChanged { size = it }) {
-        val looks = printers.map { it.look(if (it.id == focusId) shownLayer else null) }
         val takenSpots = places.values.toSet()
+        // Dark, as it isn't connected yet
+        val newLook = newModel?.takeIf { focusId == NEW_PRINTER && addedId == null }?.let {
+            PrinterLook(NEW_PRINTER, it == PrinterModel.A1 || it == PrinterModel.A1Mini, false, false, null, null, 0, 0)
+        }
+        val looks = printers.map { it.look(if (it.id == focusId) shownLayer else null) } + listOfNotNull(newLook)
         val isSmall = isVideoLarge && near != null
         if (isSmall) Box(Modifier.fillMaxSize().background(Color(0xFF07090A)))
         val smallWidth = 120 * density
         val smallHeight = 68 * density
         WorkshopScene(
             looks, levels,
-            freeSpots = if (near == null) spots.filterIndexed { i, _ -> i !in takenSpots } else emptyList(),
-            spotOf = ::spotOf, focusId = focusId, zoom = { zoom.value },
+            freeSpots = when (near) {
+                null -> spots.filterIndexed { i, _ -> i !in takenSpots && (newLook == null || i != newSpot) }
+                NEW_PRINTER -> listOfNotNull(spots[newSpot].takeIf { newLook == null && addedId == null })
+                else -> emptyList()
+            },
+            // After saving, the new printer keeps the light while the camera steps back.
+            spotOf = ::spotOf, focusId = if (focusId == NEW_PRINTER && addedId != null) addedId else focusId, zoom = { zoom.value },
             camera = {
                 val target = nowFocus
                 if (isSmall && target != null) smallCamera(smallWidth, smallHeight, Look(turn, yaw, pitch, 1f, 0f), target) else camera()
@@ -311,7 +370,7 @@ internal fun Workshop(
         )
 
         if (near == null) {
-            RoomLabels(printers, spots, places, isArranging, ::camera, ::spotOf, held?.first, alpha = { 1 - zoom.value }, onAddPrinter) { id ->
+            RoomLabels(printers, spots, places, isArranging, ::camera, ::spotOf, held?.first, alpha = { 1 - zoom.value }, ::startAdding) { id ->
                 if (!isArranging) enter(id) else {
                     val from = places.getValue(id)
                     (1..spots.size).map { (from + it) % spots.size }.firstOrNull { it !in takenSpots }?.let { moveTo(id, it) }
@@ -353,6 +412,12 @@ internal fun Workshop(
                 )
             }
         }
+        if (near == NEW_PRINTER) {
+            val seen = { ((zoom.value - 0.55f) / 0.45f).coerceIn(0f, 1f) }
+            AddLink(::camera, { spots[newSpot].at }, { panelTop.floatValue }, seen)
+            AddPanel(form, addActions, { time.floatValue }, seen) { panelTop.floatValue = it }
+            HeaderBar("Add printer", newModel?.let { "Found: ${it.label}" } ?: "On your ${if (newSpot < 2) "bench" else "shelf"}", ::leave) {}
+        }
         if (isLogOpen && page != null) LogSheet(page.state.log, onRetry = { actionsFor(page.id).retry() }.takeIf { !page.isOnline }) { isLogOpen = false }
     }
 }
@@ -376,9 +441,9 @@ private fun RoomHeader(isArranging: Boolean, canArrange: Boolean, onArrange: () 
 @Composable
 private fun RoomLabels(
     printers: List<PrinterPage>, spots: List<Spot>, places: Map<Long, Int>, isArranging: Boolean, camera: () -> RoomCamera,
-    spotOf: (Long) -> Point3, heldId: Long?, alpha: () -> Float, onAdd: () -> Unit, onTap: (Long) -> Unit,
+    spotOf: (Long) -> Point3, heldId: Long?, alpha: () -> Float, onAdd: (Int) -> Unit, onTap: (Long) -> Unit,
 ) {
-    val free = spots.filterIndexed { i, _ -> i !in places.values }
+    val free = spots.withIndex().filter { it.index !in places.values }
     // Labels on a shelf go above an open printer, or over the empty lower part of a closed one, so they don't cover
     // an AMS on the level below.
     val points: List<() -> Point3> = printers.map { page ->
@@ -387,7 +452,7 @@ private fun RoomLabels(
             val middle = if (heldId == page.id) at.x else spots[places.getValue(page.id)].middle
             Point3(middle, at.y + 20, if (at.z > 120) at.z + (if (page.isOpen) 52 else 0) + 9 else at.z - 14)
         }
-    } + free.map { spot -> { Point3(spot.middle, spot.at.y + 20, spot.at.z + 9) } }
+    } + free.map { (_, spot) -> { Point3(spot.middle, spot.at.y + 20, spot.at.z + 9) } }
     Layout(
         content = {
             for (page in printers) Label(0.88f, onClick = { onTap(page.id) }) {
@@ -402,7 +467,7 @@ private fun RoomLabels(
                     if (percent != null) Text(", $percent", color = color, style = textStyle(14, 18), maxLines = 1)
                 }
             }
-            for (spot in free) Label(0.6f, onClick = { if (!isArranging) onAdd() }) {
+            for ((index, _) in free) Label(0.6f, onClick = { if (!isArranging) onAdd(index) }) {
                 Text(if (isArranging) "Free spot" else "Add printer", color = INK, style = textStyle(15, 20, 500), maxLines = 1)
             }
         },
@@ -521,7 +586,11 @@ private fun TouchBox(corners: () -> List<Offset>?, label: String, onClick: () ->
 }
 
 @Composable
-private fun NearHeader(page: PrinterPage, onBack: () -> Unit, onLog: () -> Unit) = Row(
+private fun NearHeader(page: PrinterPage, onBack: () -> Unit, onLog: () -> Unit) =
+    HeaderBar(page.name, page.longStatus, onBack) { Button3("Log", onClick = onLog) }
+
+@Composable
+private fun HeaderBar(title: String, status: String, onBack: () -> Unit, action: @Composable () -> Unit) = Row(
     Modifier.fillMaxWidth().background(Brush.verticalGradient(0.6f to Color(0xF2101417), 1f to Color(0x00101417)))
         .statusBarsPadding().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 14.dp),
     Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
@@ -530,10 +599,10 @@ private fun NearHeader(page: PrinterPage, onBack: () -> Unit, onLog: () -> Unit)
         Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back", tint = INK)
     }
     Column(Modifier.weight(1f)) {
-        Text(page.name, color = INK, style = textStyle(20, 26, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(page.longStatus, color = SOFT_INK, style = textStyle(15, 20), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = INK, style = textStyle(20, 26, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(status, color = SOFT_INK, style = textStyle(15, 20), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    Button3("Log", onClick = onLog)
+    action()
 }
 
 @Composable
