@@ -61,11 +61,14 @@ fun connection(
     onTrace(TraceEntry(Direction.Local, "Certificate OK: this is ${target.serial}"))
 
     // 2. Log in.
-    val input = DataInputStream(socket.getInputStream().buffered())
-    val output = socket.getOutputStream()
-    socket.soTimeout = LOGIN_TIMEOUT_MILLIS
+    val (input, output) = unlessStopped {
+        orLost {
+            socket.soTimeout = LOGIN_TIMEOUT_MILLIS
+            DataInputStream(socket.getInputStream().buffered()) to socket.getOutputStream()
+        }
+    }
     send(unlessStopped { logIn(input, output, target, onTrace) })
-    socket.soTimeout = silenceLimitMillis
+    unlessStopped { orLost { socket.soTimeout = silenceLimitMillis } }
 
     // 3. Send. Only this coroutine writes, so the bytes of two packets can't mix.
     launch {

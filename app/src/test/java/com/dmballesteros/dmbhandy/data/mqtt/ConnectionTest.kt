@@ -2,13 +2,16 @@ package com.dmballesteros.dmbhandy.data.mqtt
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -67,10 +70,15 @@ class ConnectionTest {
         get(5, TimeUnit.SECONDS)
     }
 
-    private fun packets(outgoing: Flow<ByteArray> = emptyFlow(), ping: Long = 60_000, silence: Int = 5_000) = connection(
+    private fun packets(
+        outgoing: Flow<ByteArray> = emptyFlow(),
+        ping: Long = 60_000,
+        silence: Int = 5_000,
+        onTrace: (TraceEntry) -> Unit = { trace += it },
+    ) = connection(
         MqttTarget(server.inetAddress.hostAddress!!, server.localPort, "SERIAL", "bblp", CODE),
         outgoing,
-        { trace += it },
+        onTrace,
         { host, port, _ -> Socket(host, port) },
         ping,
         silence,
@@ -184,6 +192,25 @@ class ConnectionTest {
     fun `unanswered pings end the connection`() {
         printer { read(); send(ACCEPTED); waitForHangUp() }
         assertFails<MqttFailure.ConnectionLost>(packets(ping = 50, silence = 300))
+    }
+
+    @Test
+    fun `stopping right after the login is never reported as a failure`() = runBlocking<Unit> {
+        val printer = printer { read(); send(ACCEPTED); waitForHangUp() }
+        val ending = CompletableDeferred<Throwable?>()
+        lateinit var job: Job
+        job = launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
+            packets(onTrace = {
+                if (it.direction == TraceEntry.Direction.Received) {
+                    job.cancel()
+                    Thread.sleep(200) // Long enough for the socket to be closed before it's used again
+                }
+            }).onCompletion { ending.complete(it) }.collect {}
+        }
+        withTimeout(5_000) { job.join() }
+
+        printer.check()
+        assertTrue("${ending.await()}", ending.await() is CancellationException)
     }
 
     @Test
