@@ -37,6 +37,9 @@ I'm building this to learn the ins and outs, not only to get a finished app.
   P1S, the open AMS lite beside an A1.
 - Up close, print and AMS data float in the scene as 3D panels next to the printer. Tapping a panel moves the
   camera to it. Pause, Stop, Light and the layer slider stay at the bottom of the screen.
+- The print in the scene has its real form, taken from the G-code (`data/gcode/`): the outer walls of each layer,
+  stacked. Progress is the share of filament laid down, found from the layer and the printer's percentage. Without
+  the file, fall back to the printer's percentage and no form.
 
 ## Printer interfaces
 
@@ -88,6 +91,14 @@ three logins have been tested: MQTT and camera from the app, FTPS only from a co
   `total_layer_num`. Extrusion is relative (`M83`): a move with a positive `E` prints.
 - Each file connection continued the first connection's TLS session. Whether the printer requires that is
   unknown, and it matters because Android makes it hard to do.
+
+### G-code from Bambu Studio (a Benchy sliced on a computer, 2026-12-26)
+
+- `; FEATURE: Outer wall` marks the walls you can see. One wall can switch to `Overhang wall` and back, and has
+  lines like `G1 F9300` in the middle that only set the speed. Neither ends the wall. Curves are `G2`/`G3`.
+- Compared with the original model, the form covered 94 to 99.5% of the same area in the seven layers checked.
+- `M73 P<percent> R<minutes>` marks where the printer's percentage changes. It follows time, so it already counts
+  while heating: 16% at layer 1 of 32 on ours. That `mc_percent` shows exactly these values is an assumption.
 
 ### Observed AMS data (2026-12-26, during a print, `spike/ams_check.py`)
 
