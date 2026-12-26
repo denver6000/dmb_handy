@@ -1,6 +1,5 @@
 package com.dmballesteros.dmbhandy.ui.edit
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dmballesteros.dmbhandy.data.printer.PrinterModel
@@ -9,8 +8,6 @@ import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
 import com.dmballesteros.dmbhandy.data.profile.ProfileField
 import com.dmballesteros.dmbhandy.data.profile.SaveResult
 import com.dmballesteros.dmbhandy.data.profile.findInvalidFields
-import com.dmballesteros.dmbhandy.navigation.EditPrinterRoute
-import com.dmballesteros.dmbhandy.navigation.NEW_PROFILE
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +33,10 @@ data class EditPrinterUiState(
     val isDone: Boolean = false,
     /** The question that is showing, when they are asked one at a time. */
     val step: ProfileField = ADD_STEPS.first(),
+    /** The saved printer that is being changed, or null when adding one. Only [step] can be changed then. */
+    val editingId: Long? = null,
+    /** After saving: the connection still uses the old address or code. */
+    val needsReconnect: Boolean = false,
 ) {
     fun value(field: ProfileField) = when (field) {
         ProfileField.Name -> name
@@ -50,25 +51,16 @@ data class EditPrinterUiState(
 
 @HiltViewModel
 class EditPrinterViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
     private val repository: PrinterProfileRepository,
 ) : ViewModel() {
-    // Navigation stores each route argument under its property name.
-    private val profileId: Long = savedStateHandle[EditPrinterRoute::profileId.name] ?: NEW_PROFILE
-    val isEditing = profileId != NEW_PROFILE
-
     private val _state = MutableStateFlow(EditPrinterUiState())
     val state = _state.asStateFlow()
 
-    init {
-        if (isEditing) viewModelScope.launch { loadProfile() }
-    }
-
-    private suspend fun loadProfile() {
-        val profile = repository.get(profileId)
-        _state.update {
-            if (profile == null) it.copy(isDone = true)
-            else it.copy(name = profile.name, host = profile.host, serial = profile.serial)
+    /** Starts changing one [field] of a saved printer. The access code isn't loaded, so its box starts empty. */
+    fun edit(id: Long, field: ProfileField) {
+        viewModelScope.launch {
+            val profile = repository.get(id) ?: return@launch
+            _state.value = EditPrinterUiState(profile.name, profile.host, profile.serial, step = field, editingId = id)
         }
     }
 
@@ -91,7 +83,7 @@ class EditPrinterViewModel @Inject constructor(
     fun next() {
         val form = _state.value
         val step = form.step
-        val invalid = findInvalidFields(form.name.trim(), form.host.trim(), form.serial.trim(), form.accessCode.trim(), isEditing)
+        val invalid = findInvalidFields(form.name.trim(), form.host.trim(), form.serial.trim(), form.accessCode.trim(), isEditing = false)
         if (step in invalid) {
             _state.update { it.copy(invalidFields = setOf(step)) }
             return
@@ -131,7 +123,9 @@ class EditPrinterViewModel @Inject constructor(
         val serial = form.serial.trim().uppercase() // as it is in the printer's certificate
         val accessCode = form.accessCode.trim()
 
-        val invalidFields = findInvalidFields(name, host, serial, accessCode, isEditing)
+        val id = form.editingId
+        // An empty code means "keep the saved one", but not when the code is what is being changed.
+        val invalidFields = findInvalidFields(name, host, serial, accessCode, isEditing = id != null && form.step != ProfileField.AccessCode)
         _state.update {
             it.copy(invalidFields = invalidFields, encryptionFailed = false, isSaving = invalidFields.isEmpty())
         }
@@ -139,10 +133,10 @@ class EditPrinterViewModel @Inject constructor(
 
         viewModelScope.launch {
             try {
-                val result = if (isEditing) {
-                    // A blank box means "keep the saved code", which the repository expects as null.
-                    val newCode = accessCode.ifEmpty { null }
-                    repository.update(PrinterProfile(profileId, name, host, serial), newCode)
+                val newCode = accessCode.ifEmpty { null }
+                val needsReconnect = id != null && (newCode != null || host != repository.get(id)?.host)
+                val result = if (id != null) {
+                    repository.update(PrinterProfile(id, name, host, serial), newCode)
                 } else {
                     repository.add(name, host, serial, accessCode)
                 }
@@ -150,6 +144,8 @@ class EditPrinterViewModel @Inject constructor(
                     it.copy(
                         isSaving = false,
                         isDone = result == SaveResult.Saved,
+                        needsReconnect = needsReconnect,
+                        accessCode = if (result == SaveResult.Saved) "" else it.accessCode,
                         serialAlreadySaved = result == SaveResult.SerialAlreadySaved,
                         step = if (result == SaveResult.SerialAlreadySaved) ProfileField.Serial else it.step,
                     )

@@ -12,8 +12,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.SavedStateHandle
 import com.dmballesteros.dmbhandy.data.gcode.buildPrintMesh
 import com.dmballesteros.dmbhandy.data.gcode.readPrintFile
 import com.dmballesteros.dmbhandy.data.printer.AmsSlot
@@ -29,12 +29,15 @@ import com.dmballesteros.dmbhandy.ui.edit.EditPrinterViewModel
 import com.dmballesteros.dmbhandy.ui.printer.ConnectionStatus
 import com.dmballesteros.dmbhandy.ui.printer.PrintViewState
 import com.dmballesteros.dmbhandy.ui.printer.PrinterUiState
+import com.dmballesteros.dmbhandy.ui.printer.ProblemKind
 import com.dmballesteros.dmbhandy.ui.theme.DMBHandyTheme
 import com.dmballesteros.dmbhandy.ui.workshop.AddActions
+import com.dmballesteros.dmbhandy.ui.workshop.EditActions
 import com.dmballesteros.dmbhandy.ui.workshop.PrinterPage
 import com.dmballesteros.dmbhandy.ui.workshop.Workshop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -71,29 +74,47 @@ class SceneTestActivity : ComponentActivity() {
             }
         }
         val store = remember { PretendStore() }
-        val form = remember { EditPrinterViewModel(SavedStateHandle(), store) }
+        val form = remember { EditPrinterViewModel(store) }
         val state by form.state.collectAsState()
-        val added = store.profiles.collectAsState().value.map {
-            PrinterPage(it.id, it.name, PrinterModel.fromSerial(it.serial), PrinterUiState(status = ConnectionStatus.Connecting))
+        val editor = remember { EditPrinterViewModel(store) }
+        val editState by editor.state.collectAsState()
+        val scope = rememberCoroutineScope()
+        val samples = samplePrinters(print).associateBy { it.id }
+        val pages = store.profiles.collectAsState().value.map {
+            val page = samples[it.id] ?: PrinterPage(it.id, it.name, PrinterModel.fromSerial(it.serial), PrinterUiState(status = ConnectionStatus.Connecting))
+            page.copy(name = it.name, host = it.host, serial = it.serial)
         }
         Workshop(
-            samplePrinters(print) + added, places, onSavePlaces = { places = it }, form = state,
-            addActions = remember { AddActions(form::reset, form::onFieldChange, form::next, form::back) }, startAt = near, onFrame = frames::add,
+            pages, places, onSavePlaces = { places = it }, form = state,
+            addActions = remember { AddActions(form::reset, form::onFieldChange, form::next, form::back) }, editForm = editState,
+            editActions = remember { EditActions(editor::edit, editor::onFieldChange, editor::save, editor::reset) { scope.launch { store.delete(it) } } },
+            startAt = near, onFrame = frames::add,
         )
     }
 }
 
-/** Keeps added printers only while this screen is open, and forgets their access code right away. */
+/** Keeps changes only while this screen is open, and forgets their access code right away. */
 private class PretendStore : PrinterProfileRepository {
-    override val profiles = MutableStateFlow(emptyList<PrinterProfile>())
+    override val profiles = MutableStateFlow(
+        listOf(
+            PrinterProfile(1, "P1S Home", "192.168.1.50", "01P00A000000001"),
+            PrinterProfile(2, "Office A1", "192.168.1.51", "03900A000000002"),
+            PrinterProfile(3, "Garage P1S", "192.168.1.52", "01P00A000000003"),
+        ),
+    )
 
     override suspend fun get(id: Long) = profiles.value.find { it.id == id }
     override suspend fun add(name: String, host: String, serial: String, accessCode: String): SaveResult {
         profiles.value += PrinterProfile(100L + profiles.value.size, name, host, serial)
         return SaveResult.Saved
     }
-    override suspend fun update(profile: PrinterProfile, newAccessCode: String?) = SaveResult.Saved
-    override suspend fun delete(id: Long) = Unit
+    override suspend fun update(profile: PrinterProfile, newAccessCode: String?): SaveResult {
+        profiles.value = profiles.value.map { if (it.id == profile.id) profile else it }
+        return SaveResult.Saved
+    }
+    override suspend fun delete(id: Long) {
+        profiles.value = profiles.value.filter { it.id != id }
+    }
     override suspend fun accessCode(id: Long) = AccessCodeResult.MustReenter
 }
 
@@ -115,7 +136,7 @@ private fun samplePrinters(print: PrintViewState): List<PrinterPage> {
             2, "Office A1", PrinterModel.A1,
             printing("PLA" to "F1F3F4FF", "PLA" to "3FB8A0FF", "PLA" to "5A78D6FF", "PLA" to "FFB23EFF", trayNow = 1, unit = AmsUnit(0)), print,
         ),
-        PrinterPage(3, "Garage P1S", PrinterModel.P1S, PrinterUiState(status = ConnectionStatus.Connecting, problem = "Can't reach the printer.")),
+        PrinterPage(3, "Garage P1S", PrinterModel.P1S, PrinterUiState(status = ConnectionStatus.Connecting, problem = "Can't reach the printer.", problemKind = ProblemKind.Unreachable)),
     )
 }
 

@@ -25,6 +25,8 @@ data class PrinterPage(
     val state: PrinterUiState,
     val print: PrintViewState = PrintViewState.None,
     val camera: CameraState = CameraState.Off,
+    val host: String = "",
+    val serial: String = "",
 ) {
     private val status: PrinterStatus? get() = state.printer
     private val ready get() = print as? PrintViewState.Ready

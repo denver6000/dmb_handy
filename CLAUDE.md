@@ -48,6 +48,11 @@ I'm building this to learn the ins and outs, not only to get a finished app.
 - Adding a printer happens in the room, on the free spot that was tapped. A panel asks one question at a time, with a
   picture of the printer's own screen. The serial comes first, as it tells which printer to draw. The menu paths in
   `FindIt.kt` come from SimplyPrint's guide of June 2026 and haven't been compared with real printers.
+- Editing and removing a printer happens on the back of its print card (`Details.kt`), turned by a swipe or its round
+  arrow. One detail at a time. The access code is never shown, only replaced, and the serial can't be changed.
+  Only a new address or code reconnects. Removing always asks first, and only deletes what is on the phone.
+- A printer that isn't connected stands alone above a panel that offers what most likely needs changing: the address,
+  or the access code when the login failed.
 - SceneView mixes see-through colours as real light, so a faint glow looks much weaker than in a design. Paint the
   mixed colour instead, like `LampLight` does.
 - Up close, the 3D edges of the printer light up in yellow and those of the AMS in blue, each with a line in the same

@@ -113,4 +113,39 @@ class WorkshopLayoutTest {
             }
         }
     }
+
+    @Test
+    fun `a card turns around its own middle and ends where it started`() {
+        val panel = focusOn(Point3(-30f, 27f, 75f), hasAms = true, isLite = false).print
+        fun near(a: Point3, b: Point3) = (a - b).let { (it dot it) < 1e-4f }
+        for (step in -8..8) {
+            val turned = panel.turned(step * Math.PI.toFloat() / 4)
+            assertTrue(near(panel.center, turned.center))
+            // Never seen from behind, so its text isn't mirrored
+            assertTrue("$step", (turned.facing dot panel.facing) > -1e-3f)
+        }
+        for (half in -3..3) assertTrue(near(panel.topLeft, panel.turned(half * Math.PI.toFloat()).topLeft))
+    }
+
+    @Test
+    fun `straight ahead a card has its real size, also when it moves up for the keyboard`() {
+        val focus = focusOn(Point3(-30f, 27f, 75f), hasAms = true, isLite = false)
+        for (middle in listOf(395f, 280f)) {
+            val m = roomCamera(WIDTH, HEIGHT, 2, room.copy(zoom = 1f, close = 1f), focus, focus.print.aim, middle).matrixFor(focus.print)!!
+            val flat = listOf(1f, 0f, WIDTH / 2 - PANEL_WIDTH / 2, 0f, 1f, middle - PRINT_PANEL_HEIGHT / 2, 0f, 0f, 1f)
+            for ((expected, actual) in flat zip m.toList()) assertEquals(expected, actual, 0.05f)
+        }
+    }
+
+    @Test
+    fun `a lifted printer with its AMS fits above the question`() {
+        val spot = spotsFor(2, emptySet())[0].at
+        val focus = focusOn(spot, hasAms = true, isLite = false)
+        val alone = camera(room.copy(zoom = 1f), focusOnNew(spot, 90f, 560f, WIDTH, HEIGHT, tall = 69f))
+        val view = mix(camera(room.copy(zoom = 1f), focus), alone, 1f)
+        for (x in listOf(-19.5f, 19.5f)) for (y in listOf(-19.5f, 19.5f)) for (z in listOf(0f, 69f + 7f)) {
+            val (across, down) = view.project(spot + Point3(x, y, z))!!
+            assertTrue("$across, $down", down in 80f..560f && across in 0f..WIDTH)
+        }
+    }
 }

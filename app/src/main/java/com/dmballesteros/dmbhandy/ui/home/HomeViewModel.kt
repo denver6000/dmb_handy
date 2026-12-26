@@ -9,11 +9,12 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
-    repository: PrinterProfileRepository,
+    private val repository: PrinterProfileRepository,
     private val store: PlacesStore,
 ) : ViewModel() {
     /** Null until the database has answered, so "no printers" doesn't flash on screen first. */
@@ -25,5 +26,11 @@ class HomeViewModel @Inject constructor(
 
     fun savePlaces(places: Map<Long, Int>) = store.save(places)
 
-    // TODO: delete a printer after the user confirms
+    /** Deletes a printer's details from this phone, and then runs [onRemoved]. */
+    fun remove(id: Long, onRemoved: () -> Unit) {
+        viewModelScope.launch {
+            repository.delete(id)
+            onRemoved()
+        }
+    }
 }

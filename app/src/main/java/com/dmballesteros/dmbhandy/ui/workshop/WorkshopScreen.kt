@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -13,8 +14,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +49,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -51,6 +58,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -73,8 +81,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -103,37 +111,55 @@ import com.dmballesteros.dmbhandy.ui.printer.LogLine
 import com.dmballesteros.dmbhandy.ui.printer.PrintViewState
 import com.dmballesteros.dmbhandy.ui.printer.PrinterViewModel
 import com.dmballesteros.dmbhandy.ui.theme.DMBHandyTheme
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** What the buttons for one printer do. */
-class PrinterActions(val retry: () -> Unit = {}, val retryCamera: () -> Unit = {}, val retryPrint: () -> Unit = {})
+class PrinterActions(val retry: () -> Unit = {}, val retryCamera: () -> Unit = {}, val retryPrint: () -> Unit = {}, val forget: () -> Unit = {})
 
 /** The home page: every printer in one 3D room, each with its own live connection. */
 @Composable
-fun WorkshopScreen(viewModel: HomeViewModel = hiltViewModel(), newPrinter: EditPrinterViewModel = hiltViewModel(key = "new printer")) {
+fun WorkshopScreen(
+    viewModel: HomeViewModel = hiltViewModel(), newPrinter: EditPrinterViewModel = hiltViewModel(key = "new printer"),
+    editor: EditPrinterViewModel = hiltViewModel(key = "saved printer"),
+) {
+    val editForm by editor.state.collectAsStateWithLifecycle()
     val form by newPrinter.state.collectAsStateWithLifecycle()
     val addActions = remember(newPrinter) { AddActions(newPrinter::reset, newPrinter::onFieldChange, newPrinter::next, newPrinter::back) }
     val profiles by viewModel.printers.collectAsStateWithLifecycle()
     val saved by viewModel.places.collectAsStateWithLifecycle()
     var watched by rememberSaveable { mutableStateOf<Long?>(null) } // only one camera at a time, as pictures use a lot of data
-    val actions = mutableMapOf<Long, PrinterActions>()
+    val actions = remember { mutableMapOf<Long, PrinterActions>() }
     val pages = profiles?.map { profile ->
         key(profile.id) {
             val printer = hiltViewModel<PrinterViewModel, PrinterViewModel.Factory>(key = "printer ${profile.id}") { it.create(profile.id) }
             val state by printer.state.collectAsStateWithLifecycle()
             val print by printer.print.collectAsStateWithLifecycle()
             val camera = if (watched == profile.id) printer.camera.collectAsStateWithLifecycle().value else CameraState.Off
-            actions[profile.id] = PrinterActions(printer::retry, printer::retryCamera, printer::retryPrint)
-            PrinterPage(profile.id, profile.name, PrinterModel.fromSerial(profile.serial), state, print, camera)
+            actions[profile.id] = PrinterActions(printer::retry, printer::retryCamera, printer::retryPrint, printer::forget)
+            PrinterPage(profile.id, profile.name, PrinterModel.fromSerial(profile.serial), state, print, camera, profile.host, profile.serial)
         }
+    }
+    val editActions = remember(editor, viewModel) {
+        EditActions(editor::edit, editor::onFieldChange, editor::save, editor::reset) { id -> viewModel.remove(id) { actions[id]?.forget() } }
+    }
+    val changed = editForm.takeIf { it.isDone && it.needsReconnect }?.editingId
+    LaunchedEffect(changed) {
+        if (changed != null) actions[changed]?.retry()
     }
     LightSystemIcons()
     // The room is dark, whatever the phone's own setting is.
     DMBHandyTheme(darkTheme = true) {
-        Workshop(pages, saved, viewModel::savePlaces, form, addActions, onWatch = { watched = it }, actionsFor = { actions[it] ?: PrinterActions() })
+        Workshop(pages, saved, viewModel::savePlaces, form, addActions, onWatch = { watched = it }, actionsFor = { actions[it] ?: PrinterActions() }, editForm = editForm, editActions = editActions)
     }
 }
 
@@ -149,6 +175,9 @@ internal fun Workshop(
     addActions: AddActions = AddActions(),
     onWatch: (Long?) -> Unit = {},
     actionsFor: (Long) -> PrinterActions = { PrinterActions() },
+    /** The detail of a saved printer that is being changed, if any. */
+    editForm: EditPrinterUiState = EditPrinterUiState(),
+    editActions: EditActions = EditActions(),
     /** For tests: the printer to start with. */
     startAt: Long? = null,
     onFrame: ((Long) -> Unit)? = null,
@@ -166,6 +195,18 @@ internal fun Workshop(
     var shownLayer by rememberSaveable { mutableStateOf<Int?>(null) }
     var isArranging by rememberSaveable { mutableStateOf(false) }
     var isLogOpen by rememberSaveable { mutableStateOf(false) }
+    var isRemoving by rememberSaveable { mutableStateOf(false) }
+    // The print card shows its back, with the saved details. [flip] counts half turns, so the back is any odd number.
+    var isTurned by rememberSaveable { mutableStateOf(false) }
+    val flip = remember { Animatable(if (isTurned) 1f else 0f) }
+    val scope = rememberCoroutineScope()
+    fun turnCard(to: Int = flip.targetValue.roundToInt() - 1) {
+        isTurned = to % 2 != 0
+        scope.launch { flip.animateTo(to.toFloat(), tween(450)) }
+    }
+    fun showSide(isBack: Boolean) {
+        if (isTurned != isBack) turnCard()
+    }
 
     // Adding a printer: its spot, and which printers were there before, to recognise the new one.
     var newSpot by rememberSaveable { mutableIntStateOf(0) }
@@ -211,6 +252,24 @@ internal fun Workshop(
         page?.let { focusOn(spots[places.getValue(it.id)].at, it.isOnline && it.hasAms, it.isLite) }
     }
     val nowFocus by rememberUpdatedState(focus)
+    // Where we are leaving from when the printer has just been removed
+    var lastFocus by remember { mutableStateOf<Focus?>(null) }
+    SideEffect { if (focus != null) lastFocus = focus }
+
+    // Without panels around it, the printer goes to the middle, above a panel at the bottom of the screen.
+    val isAlone = page != null && panel == null && (isRemoving || !page.isOnline)
+    val alone = remember { Animatable(if (isAlone) 1f else 0f) }
+    val askTop = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(near, isAlone) {
+        if (near == null || near == NEW_PRINTER) return@LaunchedEffect // stays as it is while zooming out
+        val goal = if (isAlone) 1f else 0f
+        if (zoom.value < 0.05f) return@LaunchedEffect alone.snapTo(goal)
+        // A connection that drops is often back very soon.
+        if (isAlone && !isRemoving && zoom.value == 1f && close.value == 0f) delay(1500)
+        alone.animateTo(goal, tween(600, easing = LinearEasing))
+    }
+    val ime = WindowInsets.ime
+    val nowDensity = LocalDensity.current
 
     val statusBar = WindowInsets.statusBars.getTop(LocalDensity.current)
     fun camera(): RoomCamera {
@@ -220,10 +279,24 @@ internal fun Workshop(
         val target = if (focusId == NEW_PRINTER) {
             focusOnNew(nowSpots[newSpot].at, headerBottom, panelTop.floatValue.takeIf { it > 0 } ?: (height * 0.5f), width, height)
         } else {
-            nowFocus
+            nowFocus ?: lastFocus
         }
         val aim = target?.let { f -> f.ams?.let { mix(f.print.aim, it.aim, ease(towardsAms.value)) } ?: f.print.aim }
-        return roomCamera(width, height, levels, Look(turn, yaw, pitch, zoom.value, close.value), target, aim)
+        // A card with a box to type in stays between the header and the keyboard.
+        val scale = min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT)
+        val usual = 395f / DESIGN_HEIGHT * height
+        val half = PRINT_PANEL_HEIGHT / 2 * scale
+        val keyboard = ime.getBottom(nowDensity)
+        val middle = if (keyboard > 0 && isTurned) min(usual, max((headerBottom + height - keyboard) / 2, headerBottom + half)) else usual
+        val view = roomCamera(width, height, levels, Look(turn, yaw, pitch, zoom.value, close.value), target, aim, middle / height * DESIGN_HEIGHT)
+        if (alone.value == 0f || target == null || focusId == NEW_PRINTER) return view
+        val hasAms = target.ams != null
+        val isLite = nowPrinters.find { it.id == focusId }?.isLite == true
+        val single = focusOnNew(
+            target.spot, headerBottom, askTop.floatValue.takeIf { it > 0 } ?: (height * 0.55f), width, height,
+            tall = if (hasAms && !isLite) 69f else 46f, middle = if (hasAms && isLite) 13f else 0f,
+        )
+        return mix(view, roomCamera(width, height, levels, Look(turn, yaw, pitch, zoom.value, 0f), single, null), ease(alone.value))
     }
 
     // Time for everything that moves by itself, in seconds. Stands still when the phone's animations are off.
@@ -257,6 +330,9 @@ internal fun Workshop(
         panel = null
         isVideoLarge = false
         shownLayer = null
+        isRemoving = false
+        editActions.cancel()
+        showSide(isBack = false)
         near = id
     }
     fun leave() {
@@ -269,6 +345,11 @@ internal fun Workshop(
                     addActions.reset()
                 }
             }
+            editForm.editingId != null -> {
+                focusManager.clearFocus()
+                editActions.cancel()
+            }
+            isRemoving -> isRemoving = false
             panel != null -> panel = null
             isVideoLarge -> isVideoLarge = false
             else -> { near = null; shownLayer = null }
@@ -284,6 +365,17 @@ internal fun Workshop(
     }
     // Saved, so step back and watch it connect.
     LaunchedEffect(form.isDone) { if (form.isDone && near == NEW_PRINTER) near = null }
+    // Changed. With a new address or code the printer connects again, so step back to watch that.
+    LaunchedEffect(editForm.isDone) {
+        if (!editForm.isDone) return@LaunchedEffect
+        focusManager.clearFocus()
+        if (editForm.needsReconnect) {
+            panel = null
+            showSide(isBack = false)
+        }
+        editActions.cancel()
+    }
+    LaunchedEffect(panel) { if (panel == null) editActions.cancel() }
     fun moveTo(id: Long, spot: Int) {
         val new = nowPlaces.toMutableMap()
         val other = new.entries.find { it.value == spot && it.key != id }?.key
@@ -317,10 +409,12 @@ internal fun Workshop(
                 NEW_PRINTER -> listOfNotNull(spots[newSpot].takeIf { newLook == null && addedId == null })
                 else -> emptyList()
             },
+            emptySpot = page?.takeIf { isRemoving && near != null }?.let { spots[places.getValue(it.id)].at },
             // After saving, the new printer keeps the light while the camera steps back.
-            spotOf = ::spotOf, focusId = if (focusId == NEW_PRINTER && addedId != null) addedId else focusId, zoom = { zoom.value },
+            spotOf = { id -> if (id == focusId && isRemoving) spotOf(id) + Point3(0f, 0f, 7 * alone.value) else spotOf(id) },
+            focusId = if (focusId == NEW_PRINTER && addedId != null) addedId else focusId, zoom = { zoom.value },
             // Only together with the panels, so not while adding a printer or when the video is large
-            outline = { if (isSmall || nowFocus?.links.isNullOrEmpty()) 0f else ease(zoom.value) },
+            outline = { if (isSmall || nowFocus?.links.isNullOrEmpty()) 0f else ease(zoom.value) * (1 - alone.value) },
             camera = {
                 val target = nowFocus
                 if (isSmall && target != null) smallCamera(smallWidth, smallHeight, Look(turn, yaw, pitch, 1f, 0f), target) else camera()
@@ -333,7 +427,7 @@ internal fun Workshop(
             },
             onFrame = onFrame,
         )
-        if (!isSmall) Glow(printers, ::camera, ::spotOf, focus, focusId, { zoom.value }, { spin.floatValue }, looks)
+        if (!isSmall) Glow(printers, ::camera, ::spotOf, focus, focusId, { zoom.value }, { alone.value }, { spin.floatValue }, looks)
 
         // Touches on the room itself
         Box(
@@ -366,7 +460,7 @@ internal fun Workshop(
                 }
                 .pointerInput(isArranging, near) {
                     detectTapGestures { tap ->
-                        if (near == null && !isArranging) printerAt(tap)?.let(::enter) else if (panel != null) panel = null
+                        if (near == null && !isArranging) printerAt(tap)?.let(::enter) else if (panel != null) leave()
                     }
                 },
         )
@@ -391,22 +485,48 @@ internal fun Workshop(
             )
         }
 
-        if (page != null && focus != null && (near != null || zoom.value > 0.55f)) {
+        val seenAlone = { alone.value * ((zoom.value - 0.55f) / 0.45f).coerceIn(0f, 1f) }
+        if (page != null && near != null && isRemoving) {
+            RemovePanel(page, seenAlone, { askTop.floatValue = it }, onKeep = ::leave) { editActions.remove(page.id) }
+            HeaderBar("Remove printer", page.name, ::leave) {}
+        } else if (page != null && near != null && isAlone) {
+            OfflinePanel(
+                page, seenAlone, { askTop.floatValue = it },
+                onChange = { field ->
+                    showSide(isBack = true)
+                    panel = PanelName.Print
+                    editActions.edit(page.id, field)
+                },
+                onDetails = {
+                    showSide(isBack = true)
+                    panel = PanelName.Print
+                },
+                onRetry = actionsFor(page.id).retry,
+            )
+        }
+
+        if (page != null && focus != null && !isRemoving && (near != null || zoom.value > 0.55f)) {
             val video = rememberVideo(page.camera)
             if (isSmall) {
                 Box(Modifier.statusBarsPadding().padding(top = 68.dp).fillMaxWidth()) { Video(page.camera, video, actionsFor(page.id).retryCamera, isLarge = true) }
             }
             NearPanels(
-                page, focus, panel, isSmall, ::camera, { zoom.value }, { close.value }, { time.floatValue }, { spin.floatValue * 5 },
+                page, focus, panel, isSmall, ::camera, { zoom.value * (1 - alone.value) }, { close.value }, { time.floatValue }, { spin.floatValue * 5 },
+                canTouch = !isAlone && near != null, card = remember { CardTurn(flip, scope) { turnCard(it) } }, form = editForm, actions = editActions,
                 onOpen = { panel = it; isVideoLarge = false },
+                onRemove = {
+                    isRemoving = true
+                    isVideoLarge = false
+                    panel = null
+                },
             )
             if (near != null) {
                 NearHeader(page, onBack = ::leave, onLog = { isLogOpen = true })
-                if (!page.isOnline && panel != null) {
+                if (!page.isOnline && panel != null && !isTurned) {
                     Button3("See the connection log", Modifier.align(Alignment.Center).padding(top = 180.dp)) { isLogOpen = true }
                 }
                 if (page.isOnline) NearControls(
-                    page, video, panel, isSmall, shownLayer,
+                    page, video, panel, isSmall, shownLayer, canSwitch = !isTurned,
                     onSwap = { isVideoLarge = !isVideoLarge; panel = null },
                     onSwitch = { panel = if (panel == PanelName.Print) PanelName.Ams else PanelName.Print },
                     onLayer = { shownLayer = it; if (it != null) { panel = null; isVideoLarge = false } },
@@ -498,7 +618,7 @@ private fun Label(darkness: Float, onClick: () -> Unit, content: @Composable () 
 @Composable
 private fun Glow(
     printers: List<PrinterPage>, camera: () -> RoomCamera, spotOf: (Long) -> Point3, focus: Focus?, focusId: Long?,
-    zoom: () -> Float, spin: () -> Float, looks: List<PrinterLook>,
+    zoom: () -> Float, alone: () -> Float, spin: () -> Float, looks: List<PrinterLook>,
 ) = Canvas(Modifier.fillMaxSize()) {
     val view = camera()
     val near = ease(zoom())
@@ -506,6 +626,7 @@ private fun Glow(
         if (!look.isMoving || !printers[i].isOnline) return@forEachIndexed
         val seen = if (look.id == focusId) 1f else 1 - near
         if (seen < 0.05f) return@forEachIndexed
+        if (look.id == focusId && alone() > 0) return@forEachIndexed // it may be lifted
         val (x, y) = view.project(spotOf(look.id) + Motion(look, spin()).nozzle) ?: return@forEachIndexed
         val radius = 5 * view.focal / 140 * mix(0.5f, 1f, near)
         val hot = Brush.radialGradient(
@@ -514,55 +635,125 @@ private fun Glow(
         )
         drawCircle(hot, radius, Offset(x, y))
     }
-    if (near > 0) for ((from, to, color) in focus?.links.orEmpty()) {
+    val shown = near * (1 - alone())
+    if (shown > 0) for ((from, to, color) in focus?.links.orEmpty()) {
         val a = view.project(from) ?: continue
         val b = view.project(to) ?: continue
-        drawLine(Color(color).copy(alpha = near), Offset(a.first, a.second), Offset(b.first, b.second), 1.6f * view.scale)
+        drawLine(Color(color).copy(alpha = shown), Offset(a.first, a.second), Offset(b.first, b.second), 1.6f * view.scale)
     }
 }
 
 // ── One printer ──────────────────────────────────────────────────────────────────────────────────
 
+/** Turning the print card, by a swipe or by its button. */
+private class CardTurn(private val flip: Animatable<Float, AnimationVector1D>, private val scope: CoroutineScope, private val turnTo: (Int) -> Unit) {
+    val angle get() = flip.value * PI.toFloat()
+    val isMoving get() = flip.isRunning || flip.value != flip.value.roundToInt().toFloat()
+
+    fun turn() = turnTo(flip.targetValue.roundToInt() - 1)
+
+    // Where the finger has turned it to. The card itself follows a moment later, too late for [letGo] after a quick swipe.
+    private var held = 0f
+
+    fun grab() {
+        held = flip.value
+    }
+
+    /** The card follows the finger. [amount] is in half turns. */
+    fun drag(amount: Float) {
+        held -= amount
+        val to = held
+        scope.launch { flip.snapTo(to) }
+    }
+
+    /** Goes on to the nearest side. A quick swipe helps it over the edge. */
+    fun letGo(speed: Float) = turnTo((held - (speed * 0.15f).coerceIn(-0.45f, 0.45f)).roundToInt())
+}
+
+/** 180 dp is about as wide as the card looks, and turns it once. */
+@Composable
+private fun Modifier.cardSwipe(card: CardTurn): Modifier {
+    val whole = 180 * LocalDensity.current.density
+    return draggable(
+        rememberDraggableState { card.drag(it / whole) }, Orientation.Horizontal,
+        onDragStarted = { card.grab() }, onDragStopped = { card.letGo(it / whole) },
+    )
+}
+
 @Composable
 private fun BoxScope.NearPanels(
     page: PrinterPage, focus: Focus, open: PanelName?, isFlat: Boolean, camera: () -> RoomCamera, zoom: () -> Float, close: () -> Float,
-    time: () -> Float, turn: () -> Float, onOpen: (PanelName) -> Unit,
+    time: () -> Float, turn: () -> Float, canTouch: Boolean, card: CardTurn, form: EditPrinterUiState, actions: EditActions,
+    onOpen: (PanelName) -> Unit, onRemove: () -> Unit,
 ) {
     val density = LocalDensity.current.density
     val scale = camera().scale
     // Below the video, which starts under the header and is 9/16 as high as it's wide
     val below = WindowInsets.statusBars.getTop(LocalDensity.current) + 86 * density + camera().width * 9 / 16
+    val showsBack by remember(card) { derivedStateOf { isBack(card.angle) } }
+    val isCardStill by remember(card, close) { derivedStateOf { close() == 1f && !card.isMoving } }
     for ((name, panel) in listOf(PanelName.Print to focus.print, PanelName.Ams to focus.ams)) {
         if (panel == null) continue
         val isOpen = open == name
+        val isCard = name == PanelName.Print
+        val hasDetails = isCard && showsBack
         // Next to the large video, the panels lie flat below it.
-        fun matrix(): FloatArray? = if (!isFlat) camera().matrixFor(panel) else {
+        fun matrix(): FloatArray? = if (!isFlat) camera().matrixFor(if (isCard) panel.turned(card.angle) else panel) else {
             val k = 0.514f
-            floatArrayOf(k, 0f, (if (name == PanelName.Print) 12 else 198) * scale, 0f, k, below, 0f, 0f, 1f)
+            val thin = if (isCard) abs(cos(card.angle)) else 1f
+            floatArrayOf(k * thin, 0f, (if (isCard) 12 + k * PANEL_WIDTH / 2 * (1 - thin) else 198f) * scale, 0f, k, below, 0f, 0f, 1f)
         }
         FloatingSheet(
             panel.height, scale, ::matrix,
             alpha = {
                 // The panel you are not looking at fades out of the way.
                 val shown = if (open != null && !isOpen) (1 - close() * 2).coerceAtLeast(0f) else 1f
-                if (isFlat) 1f else shown * ((zoom() - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                if (isCard && abs(cos(card.angle)) < 0.02f) 0f else if (isFlat) 1f else shown * ((zoom() - 0.55f) / 0.45f).coerceIn(0f, 1f)
             },
             modifier = if (isOpen) Modifier else Modifier.clearAndSetSemantics {},
+            isStill = isOpen && hasDetails && isCardStill,
         ) {
             when (name) {
-                PanelName.Print -> if (isOpen) PrintPanelOpen(page, time) else PrintPanelFar(page)
+                PanelName.Print -> when {
+                    isOpen && hasDetails -> DetailsOpen(page, form, isCardStill, actions, time, onTurn = card::turn, onRemove)
+                    hasDetails -> DetailsFar(page)
+                    isOpen -> PrintPanelOpen(page, time)
+                    else -> PrintPanelFar(page)
+                }
                 PanelName.Ams -> if (isOpen) AmsPanelOpen(page, time, turn) else AmsPanelFar(page)
             }
         }
         // What you can touch is a plain box around where the panel ends up on the screen.
-        if (open == null) TouchBox(
-            corners = {
-                val m = matrix()
-                m?.let { listOf(0f to 0f, PANEL_WIDTH to 0f, 0f to panel.height, PANEL_WIDTH to panel.height).map { (x, y) -> it.apply(x * scale, y * scale) } }
-            },
-            label = if (name == PanelName.Print) "Print data: ${listOfNotNull(page.shortStatus, page.shortPercent).joinToString()}. Zoom in" else "${page.amsName} data. Zoom in",
-            onClick = { onOpen(name) },
-        )
+        fun corners(left: Float, top: Float, right: Float, bottom: Float): () -> List<Offset>? = {
+            matrix()?.let { m -> listOf(left to top, right to top, left to bottom, right to bottom).map { (x, y) -> m.apply(x * scale, y * scale) } }
+        }
+        val whole = corners(0f, 0f, PANEL_WIDTH, panel.height)
+        val swipe = if (isCard) Modifier.cardSwipe(card) else Modifier
+        if (open == null && canTouch) {
+            TouchBox(
+                whole, swipe,
+                label = when {
+                    hasDetails -> "Printer details. Zoom in"
+                    isCard -> "Print data: ${listOfNotNull(page.shortStatus, page.shortPercent).joinToString()}. Zoom in"
+                    else -> "${page.amsName} data. Zoom in"
+                },
+            ) { onOpen(name) }
+            if (hasDetails) for ((field, top, bottom) in DETAIL_ZONES) TouchBox(
+                corners(0f, top, PANEL_WIDTH, bottom), swipe, if (field == null) "Remove printer" else "Change the ${field.label}",
+            ) {
+                if (field == null) onRemove() else {
+                    onOpen(name)
+                    actions.edit(page.id, field)
+                }
+            }
+            if (isCard && page.isOnline) TouchBox(
+                if (hasDetails) corners(270f, 8f, 338f, 74f) else corners(270f, 66f, 338f, 126f), swipe, if (hasDetails) "Show the print" else "Show the printer’s details",
+                least = 48 * density, onClick = card::turn,
+            )
+        } else if (isOpen && isCard && !hasDetails && canTouch) {
+            // Straight ahead, the card can be turned as well. A tap goes back, like anywhere else.
+            Box(Modifier.fillMaxSize()) { SwipeBox(whole, swipe) }
+        }
     }
 }
 
@@ -572,15 +763,28 @@ private fun FloatArray.apply(x: Float, y: Float): Offset {
 }
 
 @Composable
-private fun TouchBox(corners: () -> List<Offset>?, label: String, onClick: () -> Unit) = Layout(
-    content = { Box(Modifier.semantics { contentDescription = label }.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)) },
-) { measurables, constraints ->
+private fun TouchBox(corners: () -> List<Offset>?, modifier: Modifier, label: String, least: Float = 0f, onClick: () -> Unit) = Placed(corners, least) {
+    Box(modifier.semantics { contentDescription = label }.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick))
+}
+
+@Composable
+private fun SwipeBox(corners: () -> List<Offset>?, modifier: Modifier) = Placed(corners, 0f) { Box(modifier) }
+
+/** Puts [content] over the box on the screen that holds all [corners], and makes it at least [least] pixels wide and high. */
+@Composable
+private fun Placed(corners: () -> List<Offset>?, least: Float, content: @Composable () -> Unit) = Layout(content) { measurables, constraints ->
     val points = corners()
-    val left = points?.minOf { it.x } ?: 0f
-    val top = points?.minOf { it.y } ?: 0f
+    fun edges(of: (Offset) -> Float): Pair<Float, Float> {
+        val from = points?.minOf(of) ?: 0f
+        val to = points?.maxOf(of) ?: 0f
+        val more = if (points == null) 0f else ((least - (to - from)) / 2).coerceAtLeast(0f)
+        return from - more to to + more
+    }
+    val (left, right) = edges { it.x }
+    val (top, bottom) = edges { it.y }
     val box = measurables.single().measure(
         Constraints.fixed(
-            ((points?.maxOf { it.x } ?: 0f) - left).roundToInt().coerceIn(0, 20_000), ((points?.maxOf { it.y } ?: 0f) - top).roundToInt().coerceIn(0, 20_000),
+            (right - left).roundToInt().coerceIn(0, 20_000), (bottom - top).roundToInt().coerceIn(0, 20_000),
         ),
     )
     layout(constraints.maxWidth, constraints.maxHeight) { box.place(left.roundToInt(), top.roundToInt()) }
@@ -616,7 +820,7 @@ private fun Button3(text: String, modifier: Modifier = Modifier, background: Col
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BoxScope.NearControls(
-    page: PrinterPage, video: ImageBitmap?, panel: PanelName?, isVideoLarge: Boolean, shownLayer: Int?, onSwap: () -> Unit, onSwitch: () -> Unit,
+    page: PrinterPage, video: ImageBitmap?, panel: PanelName?, isVideoLarge: Boolean, shownLayer: Int?, canSwitch: Boolean, onSwap: () -> Unit, onSwitch: () -> Unit,
     onLayer: (Int?) -> Unit, actions: PrinterActions,
 ) {
     if (panel == null) Box(
@@ -636,7 +840,7 @@ private fun BoxScope.NearControls(
             }
         }
     }
-    if (panel != null && page.hasAms) Text(
+    if (panel != null && page.hasAms && canSwitch) Text(
         if (panel == PanelName.Print) "Go to the ${page.amsName}" else "Go to the print",
         Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 170.dp).clip(RoundedCornerShape(14.dp))
             .background(Color(0xF220252A)).border(1.5.dp, Color(0x61C8DAE6), RoundedCornerShape(14.dp))

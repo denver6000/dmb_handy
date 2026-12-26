@@ -4,9 +4,3 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data object HomeRoute
-
-/** Adds a printer when [profileId] is [NEW_PROFILE], otherwise edits that one. */
-@Serializable
-data class EditPrinterRoute(val profileId: Long = NEW_PROFILE)
-
-const val NEW_PROFILE = 0L

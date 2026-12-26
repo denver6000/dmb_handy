@@ -46,8 +46,8 @@ internal fun roomShapes(levels: Int) = Shapes().apply {
     for (level in 1 until levels) solid.box(-62f, 62f, 1f, 50f, level * 75f + 71.5f, level * 75f + 75f, top, face, side)
 }
 
-/** A dashed box with a plus, where a printer can still go. */
-internal fun freeSpotShapes() = Shapes().apply {
+/** A dashed box, and a plus where a printer can still go. */
+internal fun freeSpotShapes(hasPlus: Boolean = true) = Shapes().apply {
     val line = rgb(0xECF2F6, 0.5f)
     glass.flat(-19.5f, 19.5f, -19.5f, 19.5f, 0.2f, rgb(0xFFFFFF, 0.07f))
     glass.front(-19.5f, 19.5f, 19.5f, 0f, 46f, rgb(0xFFFFFF, 0.04f))
@@ -64,6 +64,7 @@ internal fun freeSpotShapes() = Shapes().apply {
         for (x in listOf(-19.5f, 19.1f)) glass.flat(x, x + 0.4f, a - 19.5f, b - 19.5f, 0.3f, line)
     }
     dashes(46f) { a, b -> for (x in listOf(-19.5f, 19.1f)) glass.front(x, x + 0.4f, 19.6f, a, b, line) }
+    if (!hasPlus) return@apply
     solid.front(-5f, 5f, 19.7f, 24.6f, 25.4f, rgb(0xF1F3F4))
     solid.front(-0.4f, 0.4f, 19.7f, 20f, 30f, rgb(0xF1F3F4))
 }

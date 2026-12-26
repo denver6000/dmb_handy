@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -45,9 +43,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -55,10 +50,12 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -81,7 +78,20 @@ class AddActions(
     val back: () -> Boolean = { false },
 )
 
-private val ERROR_INK = Color(0xFFFFB3A3)
+internal val ERROR_INK = Color(0xFFFFB3A3)
+
+/** What is wrong with the answer for [field], if anything. */
+internal fun EditPrinterUiState.errorFor(field: ProfileField) = when {
+    field in invalidFields -> when (field) {
+        ProfileField.Name -> "Enter a name"
+        ProfileField.Host -> "Enter an address such as 192.168.1.50"
+        ProfileField.Serial -> "The serial number has 15 letters or digits"
+        ProfileField.AccessCode -> "The access code has 8 characters"
+    }
+    serialAlreadySaved && field == ProfileField.Serial -> "This printer is already in your Workshop"
+    encryptionFailed -> "Couldn’t store the access code securely. Try again."
+    else -> null
+}
 
 /** The panel below the new printer, with one question at a time. [onTop] tells where its upper edge is, in pixels. */
 @Composable
@@ -92,26 +102,9 @@ internal fun BoxScope.AddPanel(form: EditPrinterUiState, actions: AddActions, ti
     var picked by rememberSaveable { mutableStateOf(PrinterScreen.Keys) }
     val screen = PrinterScreen.of(model) ?: picked
     val number = ADD_STEPS.indexOf(field) + 1
-    val error = when {
-        field in form.invalidFields -> when (field) {
-            ProfileField.Name -> "Enter a name"
-            ProfileField.Host -> "Enter an address such as 192.168.1.50"
-            ProfileField.Serial -> "The serial number has 15 letters or digits"
-            ProfileField.AccessCode -> "The access code has 8 characters"
-        }
-        form.serialAlreadySaved && field == ProfileField.Serial -> "This printer is already in your Workshop"
-        form.encryptionFailed -> "Couldn’t store the access code securely. Try again."
-        else -> null
-    }
+    val error = form.errorFor(field)
 
-    Column(
-        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth()
-            .onGloballyPositioned { onTop(it.boundsInParent().top) }
-            .graphicsLayer { this.alpha = alpha() }
-            .clip(RoundedCornerShape(24.dp)).background(Color(0xF2171B1F)).border(1.5.dp, Color(0x61C8DAE6), RoundedCornerShape(24.dp))
-            .verticalScroll(rememberScrollState()).padding(16.dp),
-        Arrangement.spacedBy(12.dp),
-    ) {
+    BottomPanel(alpha, onTop, Modifier.verticalScroll(rememberScrollState())) {
         Row(Modifier.semantics { contentDescription = "Question $number of ${ADD_STEPS.size}" }, Arrangement.spacedBy(6.dp)) {
             for (i in ADD_STEPS.indices) Box(
                 Modifier.weight(1f).height(4.dp).background(if (i < number) AMBER_INK else Color(0xFF3A434A), RoundedCornerShape(50)),
@@ -158,13 +151,23 @@ internal fun BoxScope.AddPanel(form: EditPrinterUiState, actions: AddActions, ti
 }
 
 @Composable
-private fun AnswerField(value: String, field: ProfileField, isWrong: Boolean, onChange: (String) -> Unit, onNext: () -> Unit) {
+internal fun AnswerField(
+    value: String, field: ProfileField, isWrong: Boolean, onChange: (String) -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier,
+    isLast: Boolean = field == ProfileField.Name, isEnabled: Boolean = true,
+) {
+    val action = if (isLast) ImeAction.Done else ImeAction.Next
     var isVisible by remember(field) { mutableStateOf(false) }
     val isSecret = field == ProfileField.AccessCode
     val style = textStyle(18, 24, 500)
+    // Remembers the cursor, which starts after the text that is already there.
+    var typed by remember(field) { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     BasicTextField(
-        value, onChange,
-        Modifier.fillMaxWidth().semantics {
+        if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length)),
+        {
+            typed = it
+            if (it.text != value) onChange(it.text)
+        },
+        modifier.fillMaxWidth().semantics {
             contentDescription = when (field) {
                 ProfileField.Serial -> "Serial number"
                 ProfileField.Host -> "IP address"
@@ -172,15 +175,16 @@ private fun AnswerField(value: String, field: ProfileField, isWrong: Boolean, on
                 ProfileField.Name -> "Name"
             }
         },
+        enabled = isEnabled,
         textStyle = style.copy(color = INK),
         singleLine = true,
         cursorBrush = SolidColor(AMBER_INK),
         visualTransformation = if (isSecret && !isVisible) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = when (field) {
-            ProfileField.Serial -> KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, KeyboardType.Ascii, ImeAction.Next)
-            ProfileField.Host -> KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next)
-            ProfileField.AccessCode -> KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next)
-            ProfileField.Name -> KeyboardOptions(KeyboardCapitalization.Words, imeAction = ImeAction.Done)
+            ProfileField.Serial -> KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, KeyboardType.Ascii, action)
+            ProfileField.Host -> KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = action)
+            ProfileField.AccessCode -> KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = action)
+            ProfileField.Name -> KeyboardOptions(KeyboardCapitalization.Words, imeAction = action)
         },
         keyboardActions = KeyboardActions { onNext() },
         decorationBox = { input ->
@@ -205,7 +209,7 @@ private fun AnswerField(value: String, field: ProfileField, isWrong: Boolean, on
 
 /** The printer's own screen, with the line to look for lighting up. */
 @Composable
-private fun ScreenPicture(screen: PrinterScreen, field: ProfileField, line: String, time: () -> Float) = Row(
+internal fun ScreenPicture(screen: PrinterScreen, field: ProfileField, line: String, time: () -> Float) = Row(
     Modifier.width(158.dp).height(96.dp).background(Color(0xFF2B3238), RoundedCornerShape(12.dp)).border(1.dp, Color(0xFF5A666F), RoundedCornerShape(12.dp))
         .padding(8.dp).clearAndSetSemantics {},
     Arrangement.spacedBy(6.dp),

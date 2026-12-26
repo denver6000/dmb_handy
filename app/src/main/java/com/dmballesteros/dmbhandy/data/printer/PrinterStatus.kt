@@ -12,9 +12,9 @@ private val PRINTING = setOf("RUNNING", "PAUSE")
  */
 @Serializable
 data class PrinterStatus(
-    /** In °C. */
+    /** In Â°C. */
     @SerialName("nozzle_temper") val nozzleTemp: Double? = null,
-    /** In °C. */
+    /** In Â°C. */
     @SerialName("bed_temper") val bedTemp: Double? = null,
     /** 0 to 100. */
     @SerialName("mc_percent") val progress: Int? = null,
@@ -27,7 +27,7 @@ data class PrinterStatus(
     @SerialName("gcode_state") val printState: String? = null,
     @SerialName("gcode_file") val gcodeFile: String? = null,
     @SerialName("subtask_name") val printName: String? = null,
-    /** What the nozzle and bed are heating to, in °C. 0 is off. The names come from community docs. */
+    /** What the nozzle and bed are heating to, in Â°C. 0 is off. The names come from community docs. */
     @SerialName("nozzle_target_temper") val nozzleTarget: Double? = null,
     @SerialName("bed_target_temper") val bedTarget: Double? = null,
     // parseStatus reads these two by themselves, so that a problem in them can't hide the rest.

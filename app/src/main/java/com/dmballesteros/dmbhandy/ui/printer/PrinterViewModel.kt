@@ -19,6 +19,7 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -49,6 +50,9 @@ private const val CAMERA_LINGER_MILLIS = 5_000L
 // after a disconnect we can usually ask again as soon as the page is back.
 private const val STATUS_LINGER_MILLIS = 5 * 60 * 1000L
 
+/** What the user can do about a problem with the connection. */
+enum class ProblemKind { Unreachable, WrongPrinter, WrongCode, Other }
+
 enum class ConnectionStatus { Disconnected, Connecting, Connected, Disconnecting }
 
 data class LogLine(val id: Long, val entry: TraceEntry)
@@ -60,6 +64,7 @@ data class PrinterUiState(
     val printer: PrinterStatus? = null,
     /** Why there is no connection, if we know. */
     val problem: String? = null,
+    val problemKind: ProblemKind = ProblemKind.Other,
     val log: List<LogLine> = emptyList(),
 ) {
     fun withStatus(new: ConnectionStatus): PrinterUiState {
@@ -151,28 +156,31 @@ class PrinterViewModel @AssistedInject constructor(
     /** For problems that don't go away by themselves. The others are retried without this. */
     fun retry() = connectionAttempts.update { it + 1 }
 
+    /** For a printer that was removed. Closes its connections now, instead of a few minutes after the page is gone. */
+    fun forget() = viewModelScope.cancel()
+
     private suspend fun stayConnected() {
         _state.update { it.withStatus(ConnectionStatus.Connecting).copy(problem = null) }
         try {
             printers.status(profileId, onTrace = ::log)
                 .reconnecting { failure, wait ->
                     note("${failure.explain()} Trying again in ${wait / 1000} s")
-                    _state.update { it.withStatus(ConnectionStatus.Connecting).copy(problem = failure.explain()) }
+                    _state.update { it.withStatus(ConnectionStatus.Connecting).copy(problem = failure.explain(), problemKind = failure.kind()) }
                 }
                 .collect { status -> _state.update { it.withPrinter(status).copy(problem = null) } }
         } catch (problem: CannotConnect) {
-            giveUp(problem.explain())
+            giveUp(problem.explain(), if (problem is CannotConnect.NeedsAccessCode) ProblemKind.WrongCode else ProblemKind.Other)
         } catch (failure: MqttFailure) {
-            giveUp(failure.explain())
+            giveUp(failure.explain(), failure.kind())
         } finally {
             note("Disconnected")
             _state.update { it.withStatus(ConnectionStatus.Disconnected) }
         }
     }
 
-    private fun giveUp(reason: String) {
+    private fun giveUp(reason: String, kind: ProblemKind) {
         note(reason)
-        _state.update { it.copy(problem = reason) }
+        _state.update { it.copy(problem = reason, problemKind = kind) }
     }
 
     fun retryCamera() = cameraAttempts.update { it + 1 }
@@ -200,13 +208,13 @@ class PrinterViewModel @AssistedInject constructor(
     fun retryPrint() = printAttempts.update { it + 1 }
 
     private fun loadPrint(job: PrintJob): Flow<PrintViewState> = flow {
-        emit(PrintViewState.Loading("Getting the G-code…"))
+        emit(PrintViewState.Loading("Getting the G-codeâ€¦"))
         emitAll(
             printers.printShape(profileId, job, onTrace = ::log).map { progress ->
                 when (progress) {
                     is ShapeProgress.Downloading ->
-                        PrintViewState.Loading("Getting the G-code… %.1f MB".format(progress.bytes / 1e6))
-                    ShapeProgress.Reading -> PrintViewState.Loading("Working out the shape…")
+                        PrintViewState.Loading("Getting the G-codeâ€¦ %.1f MB".format(progress.bytes / 1e6))
+                    ShapeProgress.Reading -> PrintViewState.Loading("Working out the shapeâ€¦")
                     is ShapeProgress.Ready -> PrintViewState.Ready(progress.shape, progress.mesh)
                     ShapeProgress.Empty -> PrintViewState.Failed("This file has no shape to show.")
                 }
@@ -240,6 +248,13 @@ private fun CannotConnect.explain() = when (this) {
     is CannotConnect.NotSaved -> "This printer is no longer saved"
     is CannotConnect.NeedsAccessCode -> "Enter the access code again: the saved one can't be read"
     is CannotConnect.NoCameraSupport -> "The ${model.label} camera isn't supported yet."
+}
+
+private fun MqttFailure.kind() = when (this) {
+    is MqttFailure.Unreachable -> ProblemKind.Unreachable
+    is MqttFailure.WrongPrinter -> ProblemKind.WrongPrinter
+    is MqttFailure.LoginRefused, is MqttFailure.ClosedDuringLogin -> ProblemKind.WrongCode
+    else -> ProblemKind.Other
 }
 
 internal fun MqttFailure.explain() = when (this) {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -53,8 +54,10 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 internal val INK = Color(0xFFF1F3F4)
 internal val SOFT_INK = Color(0xFFC9D0D5)
@@ -70,15 +73,16 @@ internal fun textStyle(size: Int, line: Int, weight: Int = 400, font: FontFamily
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
 )
 
-private fun numbers(size: Int, line: Int) = textStyle(size, line, 600, NUMBER_FONT)
+internal fun numbers(size: Int, line: Int) = textStyle(size, line, 600, NUMBER_FONT)
 
 /**
  * Draws [content] as a sheet that floats in the room. It's laid out flat, 350 wide, and [matrix] then turns every
- * pixel to where it belongs. Touches don't go through that matrix, so buttons have to be outside of this.
+ * pixel to where it belongs. Touches don't go through that matrix, so buttons only work when it [isStill]: straight
+ * ahead at its real size, where it can be laid out in its place instead.
  */
 @Composable
 internal fun FloatingSheet(
-    height: Float, scale: Float, matrix: () -> FloatArray?, alpha: () -> Float, modifier: Modifier = Modifier,
+    height: Float, scale: Float, matrix: () -> FloatArray?, alpha: () -> Float, modifier: Modifier = Modifier, isStill: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val turned = Matrix()
@@ -88,8 +92,9 @@ internal fun FloatingSheet(
     CompositionLocalProvider(LocalDensity provides Density(scale, 1f)) {
         Box(
             modifier
+                .offset { if (isStill) matrix()?.let { IntOffset(it[2].roundToInt(), it[5].roundToInt()) } ?: IntOffset.Zero else IntOffset.Zero }
                 .drawWithContent {
-                    val values = matrix() ?: return@drawWithContent
+                    val values = if (isStill) FLAT else matrix() ?: return@drawWithContent
                     val seen = alpha()
                     if (seen <= 0.01f) return@drawWithContent
                     turned.setValues(values)
@@ -127,6 +132,8 @@ internal fun FloatingSheet(
         )
     }
 }
+
+private val FLAT = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
 
 /** Two arrows pointing outwards: tap to zoom in. */
 @Composable
@@ -171,7 +178,10 @@ internal fun PrintPanelFar(page: PrinterPage) = Column(
         val word = page.headline
         if (word == null) Text(percentText(page.percent, 62), color = INK, style = numbers(124, 112))
         else Text(word, color = INK, style = numbers(64, 112), maxLines = 1)
-        ZoomIcon()
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ZoomIcon()
+            TurnIcon()
+        }
     }
     if (page.isPrinting) {
         Text(if (page.isPaused) "Paused" else page.timeLeft ?: "–", color = INK, style = numbers(44, 48), maxLines = 1)

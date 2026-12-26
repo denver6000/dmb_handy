@@ -10,8 +10,8 @@ import kotlin.math.sqrt
 
 // Everything in the room is in cm: x to the right, y towards the viewer and z up. The numbers come from the
 // approved design, which was drawn for a screen of 390 by 844.
-private const val DESIGN_WIDTH = 390f
-private const val DESIGN_HEIGHT = 844f
+internal const val DESIGN_WIDTH = 390f
+internal const val DESIGN_HEIGHT = 844f
 
 /** A panel is 350 pixels wide in the design, and 44 cm in the room. */
 internal const val PANEL_WIDTH = 350f
@@ -60,10 +60,19 @@ internal fun placesFor(printers: List<Long>, saved: Map<Long, Int>): Map<Long, I
     return places
 }
 
+internal fun isBack(angle: Float) = cos(angle) < 0
+
 /** A sheet of data that floats in the room. [across] is the direction of its lines of text. */
 data class Panel(val topLeft: Point3, val across: Point3, val height: Float) {
     val facing = Point3(-across.y, across.x, 0f)
     val center = topLeft + across * (PANEL_WIDTH / 2 * PANEL_CM) - Point3(0f, 0f, height / 2 * PANEL_CM)
+
+    /** Turned around its upright middle line. From a quarter turn on you see the other side, which has its own text. */
+    fun turned(angle: Float): Panel {
+        val side = if (isBack(angle)) -1f else 1f
+        val across = (across * cos(angle) + facing * sin(angle)) * side
+        return Panel(center - across * (PANEL_WIDTH / 2 * PANEL_CM) + Point3(0f, 0f, height / 2 * PANEL_CM), across, height)
+    }
 }
 
 /** Where to stand: [x] and [z] from the printer to what we look at, from [distance], with that at height [cy]. */
@@ -129,12 +138,13 @@ internal fun focusOn(spot: Point3, hasAms: Boolean, isLite: Boolean): Focus {
 /**
  * Looks at a printer that is being added, in the part of the screen that its panel leaves free: from [top] to
  * [bottom], in pixels. When the keyboard pushes the panel up, the camera steps back so the printer still fits.
+ * [tall] is how high the printer is, with its AMS, and [middle] how far its middle is to the right of its spot.
  */
-internal fun focusOnNew(spot: Point3, top: Float, bottom: Float, width: Float, height: Float): Focus {
+internal fun focusOnNew(spot: Point3, top: Float, bottom: Float, width: Float, height: Float, tall: Float = 46f, middle: Float = 0f): Focus {
     val scale = min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT)
     val room = ((bottom - top) / scale).coerceAtLeast(60f)
-    // 60 cm is the printer and some space around it. 700 is how strongly the camera enlarges up close.
-    val view = NearView(0f, 23f, max(190f, 700 * 60 / room), (top + bottom) / 2 / height * DESIGN_HEIGHT)
+    // 14 cm is some space around it. 700 is how strongly the camera enlarges up close.
+    val view = NearView(middle, tall / 2, max(190f + middle * 2, 700 * (tall + 14) / room), (top + bottom) / 2 / height * DESIGN_HEIGHT)
     val plain = focusOn(spot, hasAms = false, isLite = false)
     return Focus(spot, plain.side, view, view, plain.print, null, emptyList())
 }
@@ -204,7 +214,7 @@ internal data class Look(
     val close: Float,
 )
 
-internal fun roomCamera(width: Float, height: Float, levels: Int, look: Look, focus: Focus?, panel: Aim?): RoomCamera {
+internal fun roomCamera(width: Float, height: Float, levels: Int, look: Look, focus: Focus?, panel: Aim?, panelMiddle: Float = 395f): RoomCamera {
     val scale = min(width / DESIGN_WIDTH, height / DESIGN_HEIGHT)
     val tall = height / scale / DESIGN_HEIGHT // more than 1 on a phone that is taller than in the design
     val more = (levels - 2).coerceAtLeast(0)
@@ -228,9 +238,15 @@ internal fun roomCamera(width: Float, height: Float, levels: Int, look: Look, fo
         val t = ease(look.close)
         position = mix(position, panel.center + panel.facing * (700 * PANEL_CM), t)
         aim = mix(aim, panel.center, t)
-        cy = mix(cy, 395f, t)
+        cy = mix(cy, panelMiddle, t)
     }
     return cameraAt(position, aim, mix(960f, 700f, zoom) * scale, width / 2, cy * tall * scale, width, height, scale)
+}
+
+/** Partly at one camera and partly at another. Both must have the same picture size. */
+internal fun mix(a: RoomCamera, b: RoomCamera, t: Float): RoomCamera {
+    val position = mix(a.position, b.position, t)
+    return cameraAt(position, position + mix(a.forward, b.forward, t), mix(a.focal, b.focal, t), a.cx, mix(a.cy, b.cy, t), a.width, a.height, a.scale)
 }
 
 /** The printer in focus on its own, for the small picture. */

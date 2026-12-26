@@ -159,6 +159,35 @@ class PrinterViewModelTest {
     }
 
     @Test
+    fun `removing a printer disconnects right away`() {
+        showPage()
+        assertTrue(client.isOpen)
+
+        viewModel.forget()
+        advance(1)
+
+        assertFalse(client.isOpen)
+        val before = client.attempts
+        advance(600_000)
+        assertEquals(before, client.attempts)
+    }
+
+    @Test
+    fun `a problem says what to change`() {
+        val kinds = listOf(
+            MqttFailure.Unreachable(IOException()) to ProblemKind.Unreachable,
+            MqttFailure.WrongPrinter("OTHER") to ProblemKind.WrongPrinter,
+            MqttFailure.ClosedDuringLogin(IOException()) to ProblemKind.WrongCode,
+        )
+        for ((i, pair) in kinds.withIndex()) {
+            client.failure = pair.first
+            if (i == 0) showPage() else viewModel.retry()
+            advance(1)
+            assertEquals(pair.second, viewModel.state.value.problemKind)
+        }
+    }
+
+    @Test
     fun `an unreadable code asks for it again without connecting`() {
         profiles.code = AccessCodeResult.MustReenter
         showPage()

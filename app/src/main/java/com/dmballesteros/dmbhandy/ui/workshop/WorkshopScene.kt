@@ -72,6 +72,8 @@ internal fun WorkshopScene(
     printers: List<PrinterLook>,
     levels: Int,
     freeSpots: List<Spot>,
+    /** The spot of a printer that may be removed, which has the same dashed box. */
+    emptySpot: Point3?,
     spotOf: (Long) -> Point3,
     /** The printer to look at, and how far the camera has moved to it, from 0 to 1. */
     focusId: Long?,
@@ -120,6 +122,7 @@ internal fun WorkshopScene(
         for (spot in freeSpots) key(spot.at) {
             Painted(free, if (focusId == NEW_PRINTER) { { 0f } } else roomDim) { Place(spot.at) }
         }
+        if (emptySpot != null) Painted(remember { freeSpotShapes(hasPlus = false) }, { 0f }) { Place(emptySpot) }
         for (printer in printers) key(printer.id) {
             val isFocus = printer.id == focusId
             Printer(printer, hasGuides = isFocus, dim = if (isFocus) { { 0f } } else roomDim, spot = { spotOf(printer.id) }, spin)

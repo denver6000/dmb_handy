@@ -1,6 +1,5 @@
 package com.dmballesteros.dmbhandy.ui.edit
 
-import androidx.lifecycle.SavedStateHandle
 import com.dmballesteros.dmbhandy.data.profile.AccessCodeResult
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfile
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
@@ -32,10 +31,9 @@ class EditPrinterViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun addForm() = EditPrinterViewModel(SavedStateHandle(), repository)
+    private fun addForm() = EditPrinterViewModel(repository)
 
-    private fun editForm(id: Long = 1) =
-        EditPrinterViewModel(SavedStateHandle(mapOf("profileId" to id)), repository)
+    private fun editForm(field: ProfileField, id: Long = 1) = EditPrinterViewModel(repository).apply { edit(id, field) }
 
     private fun EditPrinterViewModel.fillIn() {
         onFieldChange(ProfileField.Name, "Garage ")
@@ -83,7 +81,7 @@ class EditPrinterViewModelTest {
 
     @Test
     fun `editing loads the profile without its code, and a blank code is sent as null`() {
-        val form = editForm()
+        val form = editForm(ProfileField.Host)
         assertEquals("Saved", form.state.value.name)
         assertEquals("", form.state.value.accessCode)
 
@@ -91,17 +89,35 @@ class EditPrinterViewModelTest {
         form.save()
 
         assertEquals(listOf("update 1 Saved 10.0.0.9 $SERIAL null"), repository.calls)
+        assertTrue(form.state.value.isDone && form.state.value.needsReconnect)
+    }
+
+    @Test
+    fun `a new name or the same address leaves the connection alone`() {
+        for ((field, value) in listOf(ProfileField.Name to "Office", ProfileField.Host to " 10.0.0.5")) {
+            val form = editForm(field).apply { onFieldChange(field, value); save() }
+            assertTrue(form.state.value.isDone)
+            assertFalse(form.state.value.needsReconnect)
+        }
+        assertEquals("update 1 Office 10.0.0.5 $SERIAL null", repository.calls.first())
     }
 
     @Test
     fun `editing can replace the code`() {
-        editForm().apply { onFieldChange(ProfileField.AccessCode, "87654321"); save() }
+        val form = editForm(ProfileField.AccessCode).apply { save() }
+        assertEquals(setOf(ProfileField.AccessCode), form.state.value.invalidFields)
+        assertTrue(repository.calls.isEmpty())
+
+        form.onFieldChange(ProfileField.AccessCode, "87654321")
+        form.save()
 
         assertEquals(listOf("update 1 Saved 10.0.0.5 $SERIAL 87654321"), repository.calls)
+        assertTrue(form.state.value.needsReconnect)
+        assertEquals("", form.state.value.accessCode)
     }
 
     @Test
-    fun `editing a profile that is gone closes the form`() = assertTrue(editForm(id = 99).state.value.isDone)
+    fun `a printer that is gone can't be edited`() = assertEquals(null, editForm(ProfileField.Name, id = 99).state.value.editingId)
 
     @Test
     fun `an encryption failure is shown and can be retried`() {
