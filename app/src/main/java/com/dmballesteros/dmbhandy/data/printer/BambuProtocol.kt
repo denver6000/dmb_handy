@@ -4,6 +4,7 @@ package com.dmballesteros.dmbhandy.data.printer
 object BambuProtocol {
     const val MQTT_PORT = 8883
     const val CAMERA_PORT = 6000
+    const val FILES_PORT = 990
     const val USERNAME = "bblp"
 
     /** Asks for every status field. After this the printer sends only what changes. */

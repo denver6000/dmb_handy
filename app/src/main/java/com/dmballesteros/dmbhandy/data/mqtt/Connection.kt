@@ -156,7 +156,7 @@ internal suspend fun closeWhenStopped(socket: Socket) {
 /** Closing the socket ourselves also makes [action] fail. That isn't a real failure, so it is hidden. */
 internal inline fun <T> CoroutineScope.unlessStopped(action: () -> T): T = try {
     action()
-} catch (failure: MqttFailure) {
+} catch (failure: IOException) {
     ensureActive()
     throw failure
 }

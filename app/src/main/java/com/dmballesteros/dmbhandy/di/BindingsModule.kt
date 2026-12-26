@@ -1,5 +1,6 @@
 package com.dmballesteros.dmbhandy.di
 
+import com.dmballesteros.dmbhandy.data.files.FileSockets
 import com.dmballesteros.dmbhandy.data.mqtt.MqttClient
 import com.dmballesteros.dmbhandy.data.mqtt.PrinterTlsConnector
 import com.dmballesteros.dmbhandy.data.mqtt.SocketConnector
@@ -32,4 +33,7 @@ interface BindingsModule {
 
     @Binds
     fun bindSocketConnector(impl: PrinterTlsConnector): SocketConnector
+
+    @Binds
+    fun bindFileSockets(impl: PrinterTlsConnector): FileSockets
 }

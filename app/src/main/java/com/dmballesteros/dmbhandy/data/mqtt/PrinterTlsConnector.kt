@@ -2,6 +2,7 @@ package com.dmballesteros.dmbhandy.data.mqtt
 
 import android.content.Context
 import com.dmballesteros.dmbhandy.R
+import com.dmballesteros.dmbhandy.data.files.FileSockets
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -21,16 +22,27 @@ private const val TIMEOUT_MILLIS = 10_000
 /** Opens a TLS connection and proves that the other end is our printer. */
 class PrinterTlsConnector @Inject constructor(
     @param:ApplicationContext private val context: Context,
-) : SocketConnector {
+) : SocketConnector, FileSockets {
     private val socketFactory by lazy(::trustOnlyBambu)
 
-    override fun connect(host: String, port: Int, serial: String): Socket {
+    override fun connect(host: String, port: Int, serial: String): Socket = secure(open(host, port), host, port, serial)
+
+    override fun open(host: String, port: Int): Socket {
         val raw = Socket()
         try {
             raw.connect(InetSocketAddress(host, port), TIMEOUT_MILLIS)
             raw.soTimeout = TIMEOUT_MILLIS
+            return raw
+        } catch (e: IOException) {
+            raw.close()
+            throw MqttFailure.Unreachable(e)
+        }
+    }
 
-            val tls = socketFactory.createSocket(raw, host, port, true) as SSLSocket
+    override fun secure(raw: Socket, host: String, sessionPort: Int, serial: String): Socket {
+        try {
+            // Android looks up an earlier session by the address and port given here.
+            val tls = socketFactory.createSocket(raw, host, sessionPort, true) as SSLSocket
             tls.startHandshake() // fails unless Bambu's CA signed the certificate
 
             // Any Bambu printer passes that check, so make sure it's this one. Android can't do it

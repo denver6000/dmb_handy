@@ -29,11 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.dmballesteros.dmbhandy.data.gcode.PrintMesh
+import com.dmballesteros.dmbhandy.data.gcode.buildPrintMesh
 import com.dmballesteros.dmbhandy.data.gcode.readPrintFile
 import com.dmballesteros.dmbhandy.ui.theme.DMBHandyTheme
-import com.dmballesteros.dmbhandy.ui.workshop.PrintMesh
 import com.dmballesteros.dmbhandy.ui.workshop.PrinterScene
-import com.dmballesteros.dmbhandy.ui.workshop.buildPrintMesh
 import io.github.sceneview.RenderQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

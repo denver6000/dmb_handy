@@ -6,6 +6,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import com.dmballesteros.dmbhandy.data.gcode.PrintMesh
 import com.google.android.filament.Box
 import com.google.android.filament.Engine
 import com.google.android.filament.IndexBuffer
@@ -17,6 +18,7 @@ import com.google.android.filament.VertexBuffer.VertexAttribute
 import io.github.sceneview.RenderQuality
 import io.github.sceneview.SceneScope
 import io.github.sceneview.SceneView
+import io.github.sceneview.SurfaceType
 import io.github.sceneview.createDefaultCameraManipulator
 import io.github.sceneview.createEnvironment
 import io.github.sceneview.loaders.MaterialLoader
@@ -70,6 +72,7 @@ fun PrinterScene(
     modifier: Modifier = Modifier,
     // On a Galaxy A23 this gives 60 pictures a second. The Default quality gives 15.
     quality: RenderQuality = RenderQuality.Performance,
+    surfaceType: SurfaceType = SurfaceType.Surface,
     onFrame: ((Long) -> Unit)? = null,
 ) {
     val engine = rememberEngine()
@@ -79,6 +82,7 @@ fun PrinterScene(
     val eye = Position(-4.2f, 6f, 15f)
     SceneView(
         modifier = modifier,
+        surfaceType = surfaceType,
         engine = engine,
         materialLoader = materialLoader,
         environmentLoader = environmentLoader,

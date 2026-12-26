@@ -3,6 +3,8 @@ package com.dmballesteros.dmbhandy.ui.printer
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.dmballesteros.dmbhandy.data.camera.WatchCamera
+import com.dmballesteros.dmbhandy.data.files.DownloadFailure
+import com.dmballesteros.dmbhandy.data.files.DownloadFile
 import com.dmballesteros.dmbhandy.data.mqtt.Connect
 import com.dmballesteros.dmbhandy.data.mqtt.IncomingPacket
 import com.dmballesteros.dmbhandy.data.mqtt.MqttFailure
@@ -11,6 +13,7 @@ import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry
 import com.dmballesteros.dmbhandy.data.printer.PrinterRepository
 import com.dmballesteros.dmbhandy.data.printer.PrinterStatus
 import com.dmballesteros.dmbhandy.data.printer.PushAllLimiter
+import com.dmballesteros.dmbhandy.data.printer.TempFiles
 import com.dmballesteros.dmbhandy.data.profile.AccessCodeResult
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfile
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
@@ -34,7 +37,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.DataInputStream
+import java.io.File
 import java.io.IOException
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 private const val SERIAL = "01P00A000000000"
 
@@ -44,12 +50,13 @@ class PrinterViewModelTest {
     private val profiles = FakeProfiles()
     private val client = FakeConnection()
     private val camera = FakeCamera()
+    private val files = FakeFiles()
     private val viewModel by lazy {
         val limiter = PushAllLimiter { dispatcher.scheduler.currentTime }
         PrinterViewModel(
             SavedStateHandle(mapOf("profileId" to 1L)),
             profiles,
-            PrinterRepository(profiles, client.connect, camera.watch, limiter),
+            PrinterRepository(profiles, client.connect, camera.watch, limiter, files.download, files.temp),
         )
     }
     private val status get() = viewModel.state.value.status
@@ -196,9 +203,10 @@ class PrinterViewModelTest {
     }
 
     /** Watches what the page watches. Cancel it to hide the page. */
-    private fun showPage() = CoroutineScope(dispatcher).launch {
+    private fun showPage(withPrint: Boolean = false) = CoroutineScope(dispatcher).launch {
         launch { viewModel.state.collect {} }
         launch { viewModel.camera.collect {} }
+        if (withPrint) launch { viewModel.print.collect {} }
     }
 
     private fun advance(millis: Long) = dispatcher.scheduler.run {
@@ -285,7 +293,98 @@ class PrinterViewModelTest {
         assertEquals(200, lines.size)
         assertEquals(200, lines.map { it.id }.distinct().size)
     }
+
+    private val print get() = viewModel.print.value
+    private fun running(name: String = "Boat") =
+        """{"print":{"gcode_state":"RUNNING","gcode_file":"$name.gcode.3mf","subtask_name":"$name","layer_num":1}}"""
+
+    /** The download runs on real threads, so let those finish instead of moving the test's clock. */
+    private fun waitForPrint(isDone: () -> Boolean) {
+        val stopAt = System.nanoTime() + 5_000_000_000
+        while (!isDone()) {
+            assertTrue("still $print", System.nanoTime() < stopAt)
+            Thread.sleep(5)
+            dispatcher.scheduler.runCurrent()
+        }
+    }
+
+    @Test
+    fun `the shape of a print is loaded once, even when the connection drops`() {
+        showPage(withPrint = true)
+        assertTrue(print is PrintViewState.None)
+        client.report("""{"print":{"gcode_state":"PREPARE","gcode_file":"Boat.gcode.3mf"}}""")
+        assertEquals(emptyList<String>(), files.downloads)
+
+        client.report(running())
+        waitForPrint { print is PrintViewState.Ready }
+        assertEquals(10 * 3, (print as PrintViewState.Ready).mesh.indices.size)
+        assertEquals(listOf("10.0.0.5:990 $SERIAL /Boat.gcode.3mf"), files.downloads)
+        assertEquals(0, files.leftOver)
+
+        client.incoming.close(MqttFailure.ConnectionLost(IOException()))
+        advance(2_000)
+        assertTrue(print is PrintViewState.Ready)
+        client.report(running())
+        assertEquals(1, files.downloads.size)
+
+        client.report("""{"print":{"gcode_state":"FINISH"}}""")
+        assertTrue(print is PrintViewState.None)
+        client.report(running("Vase"))
+        waitForPrint { print is PrintViewState.Ready }
+        assertEquals(2, files.downloads.size)
+    }
+
+    @Test
+    fun `a failed download is only repeated on request`() {
+        files.failure = DownloadFailure.NotFound()
+        showPage(withPrint = true)
+        client.report(running())
+        waitForPrint { print is PrintViewState.Failed }
+        assertEquals("The G-code of this print isn't on the printer's SD card.", (print as PrintViewState.Failed).reason)
+        advance(600_000)
+        assertEquals(1, files.downloads.size)
+        assertEquals(ConnectionStatus.Connected, status) // the rest keeps working
+
+        files.failure = null
+        viewModel.retryPrint()
+        waitForPrint { print is PrintViewState.Ready }
+        assertEquals(0, files.leftOver)
+    }
 }
+
+/** Answers a download with a small print, or with [failure]. */
+private class FakeFiles {
+    val downloads = mutableListOf<String>()
+    var failure: IOException? = null
+    private val made = mutableListOf<File>()
+    val leftOver get() = made.count { it.exists() }
+
+    val temp = TempFiles { File.createTempFile("print", ".3mf").also { made += it } }
+    val download = DownloadFile { target, paths, into, _ ->
+        flow {
+            downloads += "${target.host}:${target.port} ${target.serial} ${paths.first()}"
+            failure?.let { throw it }
+            ZipOutputStream(into.outputStream()).use {
+                it.putNextEntry(ZipEntry("Metadata/plate_1.gcode"))
+                it.write(SMALL_PRINT.toByteArray())
+            }
+            emit(into.length())
+        }
+    }
+}
+
+private val SMALL_PRINT = """
+    M83
+    ; CHANGE_LAYER
+    ; Z_HEIGHT: 0.2
+    ; LAYER_HEIGHT: 0.2
+    ; FEATURE: Outer wall
+    G1 X0 Y0
+    G1 X9 Y0 E1
+    G1 X9 Y9 E1
+    G1 X0 Y9 E1
+    G1 X0 Y0 E1
+""".trimIndent()
 
 private class FakeCamera {
     var opened = 0

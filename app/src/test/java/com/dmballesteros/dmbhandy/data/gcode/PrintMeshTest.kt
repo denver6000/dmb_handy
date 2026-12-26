@@ -1,7 +1,5 @@
-package com.dmballesteros.dmbhandy.ui.workshop
+package com.dmballesteros.dmbhandy.data.gcode
 
-import com.dmballesteros.dmbhandy.data.gcode.PrintLayer
-import com.dmballesteros.dmbhandy.data.gcode.PrintShape
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -111,6 +109,15 @@ class PrintMeshTest {
         assertEquals(5f to 5f, mesh.nozzleAt(layer = 1, part = 0.25f))
         assertEquals(5f to 0f, mesh.nozzleAt(layer = 1, part = 0.375f))
         assertEquals(-5f to 5f, mesh.nozzleAt(layer = 7, part = 1f))
+    }
+
+    @Test
+    fun `a big print gets fewer layers that follow the printer's count`() {
+        val mesh = buildPrintMesh(shape(box(0f, 0f, 5f, 5f), layers = 10), maxPoints = 20)!!
+        assertEquals(5 * 30, mesh.indices.size)
+        assertEquals(listOf(0, 0, 30, 30, 60, 150), listOf(0, 1, 2, 3, 4, 10).map(mesh::indexCount))
+        assertEquals(20f, mesh.positions.toList().chunked(3).maxOf { it[1] }, 0f)
+        assertEquals(6f, mesh.printedHeight(3), 0f)
     }
 
     @Test

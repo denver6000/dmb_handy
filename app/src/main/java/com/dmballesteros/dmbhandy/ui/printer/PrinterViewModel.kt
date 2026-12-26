@@ -3,11 +3,16 @@ package com.dmballesteros.dmbhandy.ui.printer
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dmballesteros.dmbhandy.data.files.DownloadFailure
+import com.dmballesteros.dmbhandy.data.gcode.PrintMesh
+import com.dmballesteros.dmbhandy.data.gcode.PrintShape
 import com.dmballesteros.dmbhandy.data.mqtt.MqttFailure
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry
 import com.dmballesteros.dmbhandy.data.printer.CannotConnect
+import com.dmballesteros.dmbhandy.data.printer.PrintJob
 import com.dmballesteros.dmbhandy.data.printer.PrinterRepository
 import com.dmballesteros.dmbhandy.data.printer.PrinterStatus
+import com.dmballesteros.dmbhandy.data.printer.ShapeProgress
 import com.dmballesteros.dmbhandy.data.printer.reconnecting
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
 import com.dmballesteros.dmbhandy.navigation.PrinterRoute
@@ -23,13 +28,16 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import javax.inject.Inject
 
 private const val MAX_LOG_LINES = 200
@@ -78,6 +86,15 @@ sealed interface CameraState {
     class Failed(val reason: String, val canRetry: Boolean = true) : CameraState
 }
 
+/** The 3D view of what is printing. */
+sealed interface PrintViewState {
+    /** Nothing is printing. */
+    data object None : PrintViewState
+    class Loading(val message: String) : PrintViewState
+    class Ready(val shape: PrintShape, val mesh: PrintMesh) : PrintViewState
+    class Failed(val reason: String) : PrintViewState
+}
+
 /** One printer: its live status and camera, and a log of every packet. Connects while the page is open. */
 @HiltViewModel
 class PrinterViewModel @Inject constructor(
@@ -105,6 +122,22 @@ class PrinterViewModel @Inject constructor(
         combine(_state.map { it.status == ConnectionStatus.Connected }.distinctUntilChanged(), cameraAttempts) { isOn, _ -> isOn }
             .flatMapLatest { isOn -> if (isOn) watchCamera() else flowOf(CameraState.Off) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(CAMERA_LINGER_MILLIS), CameraState.Off)
+
+    private val printAttempts = MutableStateFlow(0)
+
+    /**
+     * Downloads the G-code once for each print. A short drop in the connection doesn't start that again, and a
+     * download that fails isn't repeated by itself, to leave the printer alone while it prints.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val print: StateFlow<PrintViewState> =
+        combine(
+            // Right after connecting we don't know yet whether something prints.
+            _state.mapNotNull { it.printer }.filter { it.printState != null }.map { it.job }.distinctUntilChanged(),
+            printAttempts,
+        ) { job, _ -> job }
+            .flatMapLatest { job -> if (job != null) loadPrint(job) else flowOf(PrintViewState.None) }
+            .stateIn(viewModelScope, SharingStarted.Lazily, PrintViewState.None)
 
     init {
         viewModelScope.launch {
@@ -162,9 +195,43 @@ class PrinterViewModel @Inject constructor(
             emit(CameraState.Failed(reason, canRetry = problem !is CannotConnect.NoCameraSupport))
         }
 
+    fun retryPrint() = printAttempts.update { it + 1 }
+
+    private fun loadPrint(job: PrintJob): Flow<PrintViewState> = flow {
+        emit(PrintViewState.Loading("Getting the G-code…"))
+        emitAll(
+            printers.printShape(profileId, job, onTrace = ::log).map { progress ->
+                when (progress) {
+                    is ShapeProgress.Downloading ->
+                        PrintViewState.Loading("Getting the G-code… %.1f MB".format(progress.bytes / 1e6))
+                    ShapeProgress.Reading -> PrintViewState.Loading("Working out the shape…")
+                    is ShapeProgress.Ready -> PrintViewState.Ready(progress.shape, progress.mesh)
+                    ShapeProgress.Empty -> PrintViewState.Failed("This file has no shape to show.")
+                }
+            },
+        )
+    }.catch { problem ->
+        val reason = when (problem) {
+            is CannotConnect -> problem.explain()
+            is DownloadFailure -> problem.explain()
+            is MqttFailure.ConnectionLost -> "The connection for files was lost. (${problem.cause?.message})"
+            is MqttFailure -> problem.explain()
+            is IOException -> "The G-code file can't be read. (${problem.message})"
+            else -> throw problem
+        }
+        note("Files: $reason")
+        emit(PrintViewState.Failed(reason))
+    }
+
     private fun note(text: String) = log(TraceEntry(TraceEntry.Direction.Local, text))
 
     private fun log(entry: TraceEntry) = _state.update { it.withLogEntry(entry) }
+}
+
+private fun DownloadFailure.explain() = when (this) {
+    is DownloadFailure.NotFound -> "The G-code of this print isn't on the printer's SD card."
+    is DownloadFailure.TooLarge -> "The G-code of this print is too large to download."
+    is DownloadFailure.Refused -> "The printer won't send the G-code. ($message)"
 }
 
 private fun CannotConnect.explain() = when (this) {

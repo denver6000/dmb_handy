@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dmballesteros.dmbhandy.R
+import com.dmballesteros.dmbhandy.data.gcode.PrintShape
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry.Direction
 import com.dmballesteros.dmbhandy.data.printer.PrinterStatus
@@ -61,12 +62,15 @@ import kotlin.math.roundToInt
 fun PrinterScreen(onBack: () -> Unit, viewModel: PrinterViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val camera by viewModel.camera.collectAsStateWithLifecycle()
+    val print by viewModel.print.collectAsStateWithLifecycle()
 
     PrinterContent(
         state,
         camera,
+        print,
         onRetry = viewModel::retry,
         onRetryCamera = viewModel::retryCamera,
+        onRetryPrint = viewModel::retryPrint,
         onBack = onBack,
     )
 }
@@ -76,8 +80,10 @@ fun PrinterScreen(onBack: () -> Unit, viewModel: PrinterViewModel = hiltViewMode
 private fun PrinterContent(
     state: PrinterUiState,
     camera: CameraState,
+    print: PrintViewState,
     onRetry: () -> Unit,
     onRetryCamera: () -> Unit,
+    onRetryPrint: () -> Unit,
     onBack: () -> Unit,
 ) {
     Scaffold(
@@ -108,7 +114,8 @@ private fun PrinterContent(
                 Column(Modifier.heightIn(max = maxValuesHeight).verticalScroll(rememberScrollState())) {
                     if (camera != CameraState.Off) CameraView(camera, onRetryCamera)
                     if (state.printer != null) {
-                        StatusValues(state.printer, Modifier.padding(16.dp))
+                        PrintView(print, state.printer, onRetryPrint)
+                        StatusValues(state.printer, (print as? PrintViewState.Ready)?.shape, Modifier.padding(16.dp))
                         FilamentView(state.printer.ams, state.printer.outsideSpool, Modifier.padding(16.dp))
                     } else {
                         ConnectionProblem(state, onRetry, Modifier.padding(16.dp))
@@ -158,11 +165,18 @@ private val ConnectionStatus.label
     }
 
 @Composable
-private fun StatusValues(status: PrinterStatus, modifier: Modifier = Modifier) {
+private fun StatusValues(status: PrinterStatus, shape: PrintShape?, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         StatusRow("Nozzle", status.nozzleTemp?.let { "${it.roundToInt()} °C" })
         StatusRow("Bed", status.bedTemp?.let { "${it.roundToInt()} °C" })
         StatusRow("Progress", status.progress?.let { "$it%" })
+        // The printer's percentage follows time. This one follows the plastic, so it matches the 3D print.
+        if (shape != null && status.layer != null) {
+            StatusRow("Filament laid down", "${(shape.progressAt(status.layer, status.progress) * 100).roundToInt()}%")
+        }
+        if (status.layer != null && status.totalLayers != null) {
+            StatusRow("Layer", "${status.layer} of ${status.totalLayers}")
+        }
         StatusRow("Time left", status.remainingMinutes?.let(::formatMinutes))
     }
 }
@@ -262,8 +276,10 @@ private fun PrinterPreview() {
                 log = entries.mapIndexed { index, entry -> LogLine(index.toLong(), entry) },
             ),
             camera = CameraState.Connecting,
+            print = PrintViewState.Loading("Getting the G-code…"),
             onRetry = {},
             onRetryCamera = {},
+            onRetryPrint = {},
             onBack = {},
         )
     }

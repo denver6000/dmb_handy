@@ -1,7 +1,5 @@
-package com.dmballesteros.dmbhandy.ui.workshop
+package com.dmballesteros.dmbhandy.data.gcode
 
-import com.dmballesteros.dmbhandy.data.gcode.PrintLayer
-import com.dmballesteros.dmbhandy.data.gcode.PrintShape
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
@@ -61,8 +59,11 @@ class PrintMesh(
     }
 }
 
-/** Null when the print has no outlines to show. */
-fun buildPrintMesh(shape: PrintShape): PrintMesh? {
+/**
+ * Null when the print has no outlines to show. A print with more than about [maxPoints] corners is drawn with
+ * fewer, thicker layers, so it fits in the phone's memory.
+ */
+fun buildPrintMesh(shape: PrintShape, maxPoints: Int = 60_000): PrintMesh? {
     val loops = shape.layers.flatMap { it.outlines }
     if (loops.isEmpty()) return null
     val minX = loops.minOf { it.lowest(0) }
@@ -70,7 +71,15 @@ fun buildPrintMesh(shape: PrintShape): PrintMesh? {
     val minY = loops.minOf { it.lowest(1) }
     val maxY = loops.maxOf { it.highest(1) }
     val builder = MeshBuilder((minX + maxX) / 2, (minY + maxY) / 2)
-    val layerEnds = IntArray(shape.layers.size) { builder.add(shape.layers[it]) }
+    val points = loops.sumOf { it.size / 2 }
+    val drawnCount = (shape.layers.size.toLong() * maxPoints / points).toInt().coerceIn(1, shape.layers.size)
+    val drawn = shape.thinnedTo(drawnCount).layers
+    val drawnEnds = drawn.map(builder::add)
+    // The printer counts its own layers, so for each of those, how many drawn ones are finished by then
+    val layerEnds = IntArray(shape.layers.size) { index ->
+        val finished = drawn.indexOfLast { it.top <= shape.layers[index].top + 1e-4f }
+        if (finished < 0) 0 else drawnEnds[finished]
+    }
     val nozzlePaths = shape.layers.map { layer ->
         layer.outlines.maxByOrNull { it.loopLength() }?.let(builder::toScene) ?: FloatArray(0)
     }
