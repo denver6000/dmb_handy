@@ -18,8 +18,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -34,6 +37,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import com.dmballesteros.dmbhandy.ui.printer.PrintViewState
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -120,9 +124,12 @@ internal fun PrinterPage.layerMessage(shownLayer: Int?): String = when {
 /** Draws the keys on the [card], and lets you press them. [swipe] turns the card, which also works from a key. */
 @Composable
 internal fun CardKeys(
-    page: PrinterPage, card: () -> Panel, camera: () -> RoomCamera, alpha: () -> Float, canTouch: Boolean, swipe: Modifier, onNotice: (String) -> Unit,
+    page: PrinterPage, card: () -> Panel, camera: () -> RoomCamera, alpha: () -> Float, canTouch: Boolean, swipe: Modifier,
+    onLight: suspend (isOn: Boolean) -> Boolean, onNotice: (String?) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    var isSwitching by remember { mutableStateOf(false) }
     val pause = remember { MutableInteractionSource() }
     val stop = remember { MutableInteractionSource() }
     val light = remember { MutableInteractionSource() }
@@ -153,17 +160,32 @@ internal fun CardKeys(
     }
     if (!canTouch) return
 
-    // TODO: the buttons don't send anything yet, so pressing one says that.
-    fun press(name: String, needsPrint: Boolean = true) {
+    // TODO: Pause and Stop don't send anything yet, so pressing one says that.
+    fun press(name: String) {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        onNotice(if (needsPrint && !page.isPrinting) "Nothing is printing" else "$name isn’t connected yet")
+        onNotice(if (page.isPrinting) "$name isn’t connected yet" else "Nothing is printing")
+    }
+    // The key only lights up when the printer says that its light is on.
+    fun pressLight() {
+        if (isSwitching) return
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        isSwitching = true
+        val isOn = page.isLightOn != true
+        onNotice(if (isOn) "Turning the light on…" else "Turning the light off…")
+        scope.launch {
+            try {
+                onNotice(if (onLight(isOn)) null else "The light didn’t respond")
+            } finally {
+                isSwitching = false
+            }
+        }
     }
     val least = 48 * LocalDensity.current.density // some keys look a little smaller, on an A1
     fun corners(key: Area): () -> List<Offset>? = { camera().cornersOf(card().face, key, KEY_THICK) }
     val lightState = when (page.isLightOn) { true -> ", on"; false -> ", off"; null -> "" }
     TouchBox(corners(KEYS[0]), swipe, "$pauseName, not available yet", least, source = pause) { press(pauseName) }
     TouchBox(corners(KEYS[1]), swipe, "Stop, not available yet", least, source = stop) { press("Stop") }
-    TouchBox(corners(KEYS[2]), swipe, "Light$lightState, not available yet", least, source = light) { press("Light", needsPrint = false) }
+    TouchBox(corners(KEYS[2]), swipe, "Light$lightState", least, source = light, onClick = ::pressLight)
 }
 
 /** The part of the progress bar that you drag. [matrix] puts the card on the screen. */

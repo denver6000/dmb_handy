@@ -122,7 +122,11 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** What the buttons for one printer do. */
-class PrinterActions(val retry: () -> Unit = {}, val retryCamera: () -> Unit = {}, val retryPrint: () -> Unit = {}, val forget: () -> Unit = {})
+class PrinterActions(
+    val retry: () -> Unit = {}, val retryCamera: () -> Unit = {}, val retryPrint: () -> Unit = {}, val forget: () -> Unit = {},
+    /** Whether the printer did it. */
+    val switchLight: suspend (isOn: Boolean) -> Boolean = { false },
+)
 
 /** The home page: every printer in one 3D room, each with its own live connection. */
 @Composable
@@ -143,7 +147,7 @@ fun WorkshopScreen(
             val state by printer.state.collectAsStateWithLifecycle()
             val print by printer.print.collectAsStateWithLifecycle()
             val camera = if (watched == profile.id) printer.camera.collectAsStateWithLifecycle().value else CameraState.Off
-            actions[profile.id] = PrinterActions(printer::retry, printer::retryCamera, printer::retryPrint, printer::forget)
+            actions[profile.id] = PrinterActions(printer::retry, printer::retryCamera, printer::retryPrint, printer::forget, printer::switchLight)
             PrinterPage(profile.id, profile.name, PrinterModel.fromSerial(profile.serial), state, print, camera, profile.host, profile.serial)
         }
     }
@@ -512,7 +516,7 @@ internal fun Workshop(
             NearPanels(
                 page, focus, panel, isSmall, ::camera, { zoom.value * (1 - alone.value) }, { close.value }, { time.floatValue }, { spin.floatValue * 5 },
                 canTouch = !isAlone && near != null, card = remember { CardTurn(flip, scope) { turnCard(it) } }, form = editForm, actions = editActions,
-                shownLayer, onLayer = { shownLayer = it }, onRetryPrint = actionsFor(page.id).retryPrint,
+                shownLayer, onLayer = { shownLayer = it }, onRetryPrint = actionsFor(page.id).retryPrint, onLight = actionsFor(page.id).switchLight,
                 onOpen = { panel = it; isVideoLarge = false },
                 onRemove = {
                     isRemoving = true
@@ -686,7 +690,7 @@ private fun panelsBelowVideo(statusBar: Int, density: Float, width: Float) = sta
 private fun BoxScope.NearPanels(
     page: PrinterPage, focus: Focus, open: PanelName?, isFlat: Boolean, camera: () -> RoomCamera, zoom: () -> Float, close: () -> Float,
     time: () -> Float, turn: () -> Float, canTouch: Boolean, card: CardTurn, form: EditPrinterUiState, actions: EditActions,
-    shownLayer: Int?, onLayer: (Int?) -> Unit, onRetryPrint: () -> Unit, onOpen: (PanelName) -> Unit, onRemove: () -> Unit,
+    shownLayer: Int?, onLayer: (Int?) -> Unit, onRetryPrint: () -> Unit, onLight: suspend (Boolean) -> Boolean, onOpen: (PanelName) -> Unit, onRemove: () -> Unit,
 ) {
     val density = LocalDensity.current.density
     val scale = camera().scale
@@ -695,7 +699,7 @@ private fun BoxScope.NearPanels(
     fun view() = if (isFlat) flat.camera else camera()
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(notice) {
-        delay(2500)
+        delay(if (notice?.endsWith("…") == true) 6000 else 2500) // … is still busy, and gets its own end
         notice = null
     }
     val showsBack by remember(card) { derivedStateOf { isBack(card.angle) } }
@@ -780,7 +784,7 @@ private fun BoxScope.NearPanels(
         Placed(corners(BAR_LEFT, 224f, 200f, 250f), 0f) {
             Box(Modifier.semantics { contentDescription = message; liveRegion = LiveRegionMode.Polite })
         }
-        CardKeys(page, ::place, ::view, { if (isBack(card.angle)) 0f else seen() }, canTouch && (open == null || isOpen && close() == 1f), swipe) { notice = it }
+        CardKeys(page, ::place, ::view, { if (isBack(card.angle)) 0f else seen() }, canTouch && (open == null || isOpen && close() == 1f), swipe, onLight) { notice = it }
     }
 }
 

@@ -20,10 +20,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.runningReduce
 import java.io.File
 import javax.inject.Inject
@@ -62,17 +64,21 @@ class PrinterRepository @Inject constructor(
      * Collecting this connects to the printer, and stopping disconnects. The first value comes right
      * after login and is empty. After that, each value is everything the printer has told us so far.
      *
+     * [commands] are sent to the printer as they come, over the same connection.
+     *
      * [onTrace] receives every packet for display. It can be called from any thread.
      *
      * @throws CannotConnect when the profile can't be used
      * @throws MqttFailure when connecting fails or the connection is lost
      */
-    fun status(profileId: Long, onTrace: (TraceEntry) -> Unit = {}): Flow<PrinterStatus> = flow {
+    fun status(profileId: Long, commands: Flow<String> = emptyFlow(), onTrace: (TraceEntry) -> Unit = {}): Flow<PrinterStatus> = flow {
         val target = targetFor(profileId, BambuProtocol.MQTT_PORT)
         onTrace.note("Connecting to ${target.host}:${target.port}")
 
+        // Apart from the requests, as those may wait for minutes.
+        val sent = commands.map { PacketCodec.publish(BambuProtocol.requestTopic(target.serial), it.toByteArray()) }
         emitAll(
-            connect(target, outgoing = requests(target.serial, onTrace), onTrace)
+            connect(target, outgoing = merge(requests(target.serial, onTrace), sent), onTrace)
                 .mapNotNull { packet -> statusIn(packet) }
                 .runningReduce { known, update -> known.mergedWith(update) },
         )

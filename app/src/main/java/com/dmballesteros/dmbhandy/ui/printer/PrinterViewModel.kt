@@ -7,6 +7,7 @@ import com.dmballesteros.dmbhandy.data.gcode.PrintMesh
 import com.dmballesteros.dmbhandy.data.gcode.PrintShape
 import com.dmballesteros.dmbhandy.data.mqtt.MqttFailure
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry
+import com.dmballesteros.dmbhandy.data.printer.BambuProtocol
 import com.dmballesteros.dmbhandy.data.printer.CannotConnect
 import com.dmballesteros.dmbhandy.data.printer.PrintJob
 import com.dmballesteros.dmbhandy.data.printer.PrinterRepository
@@ -21,6 +22,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -39,6 +42,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 private const val MAX_LOG_LINES = 200
@@ -49,6 +53,9 @@ private const val CAMERA_LINGER_MILLIS = 5_000L
 // Status is small, so it may stay longer. This is also how often we may ask for the full status, so
 // after a disconnect we can usually ask again as soon as the page is back.
 private const val STATUS_LINGER_MILLIS = 5 * 60 * 1000L
+
+// The printer's reports can be a few seconds apart.
+private const val ANSWER_LIMIT_MILLIS = 5_000L
 
 /** What the user can do about a problem with the connection. */
 enum class ProblemKind { Unreachable, WrongPrinter, WrongCode, Other }
@@ -112,6 +119,9 @@ class PrinterViewModel @AssistedInject constructor(
         fun create(profileId: Long): PrinterViewModel
     }
 
+    /** Only the open connection listens to this. Without one a command is lost, so it can't arrive minutes later. */
+    private val commands = MutableSharedFlow<String>()
+
     private val _state = MutableStateFlow(PrinterUiState(status = ConnectionStatus.Connecting))
     private val connectionAttempts = MutableStateFlow(0)
 
@@ -156,13 +166,25 @@ class PrinterViewModel @AssistedInject constructor(
     /** For problems that don't go away by themselves. The others are retried without this. */
     fun retry() = connectionAttempts.update { it + 1 }
 
+    /**
+     * Switches the light inside the printer. True once the printer itself says that it did, as MQTT without
+     * confirmations doesn't tell us whether a message arrived.
+     */
+    suspend fun switchLight(isOn: Boolean): Boolean {
+        if (_state.value.printer == null) return false
+        return withTimeoutOrNull(ANSWER_LIMIT_MILLIS) {
+            commands.emit(BambuProtocol.light(isOn))
+            _state.first { it.printer?.isLightOn == isOn }
+        } != null
+    }
+
     /** For a printer that was removed. Closes its connections now, instead of a few minutes after the page is gone. */
     fun forget() = viewModelScope.cancel()
 
     private suspend fun stayConnected() {
         _state.update { it.withStatus(ConnectionStatus.Connecting).copy(problem = null) }
         try {
-            printers.status(profileId, onTrace = ::log)
+            printers.status(profileId, commands, onTrace = ::log)
                 .reconnecting { failure, wait ->
                     note("${failure.explain()} Trying again in ${wait / 1000} s")
                     _state.update { it.withStatus(ConnectionStatus.Connecting).copy(problem = failure.explain(), problemKind = failure.kind()) }

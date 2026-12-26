@@ -61,8 +61,9 @@ I'm building this to learn the ins and outs, not only to get a finished app.
   mixed colour instead, like `LampLight` does.
 - Up close, the 3D edges of the printer light up in yellow and those of the AMS in blue, each with a line in the same
   colour to its panel (`Outlines.kt`). They replace the dots of the design boards. Nearer objects cover them.
-- Pause, Stop and Light don't send anything yet, and say so when pressed. Light glows when `lights_report` says that
-  `chamber_light` is on. That name comes from community docs and isn't checked on ours.
+- Light switches the printer's light with `system.ledctrl`, over the open MQTT connection. It waits up to 5 seconds for
+  the printer to report the new state, and says so if that never comes. A press without a connection is never sent later.
+- Pause and Stop don't send anything yet, and say so when pressed.
 - The print is one mesh with its layers stored from the bottom up. Showing fewer layers means drawing only the
   first part of it. The debug build has a second icon, "Handy 3D test", which never contacts a printer.
 
@@ -103,6 +104,11 @@ three logins have been tested from the app.
 - Camera (port 6000): the documented 80-byte login works, with small-part-first numbers. Each picture has a
   16-byte header that starts with its size, then a JPEG. Not checked: the rest of the header, the picture
   rate, and what a wrong code does.
+
+### Light on the real printer (2026-12-27, from the Android app, nothing printing)
+
+- `system.ledctrl` with `led_node` `chamber_light` switched the light of our P1S, in Developer Mode.
+- With the light on, `lights_report` had `chamber_light` as `on`: the key was lit while the camera showed a lit inside.
 
 ### Observed over FTPS (2026-12-26, one print, `spike/ftps_gcode.py` on a computer)
 

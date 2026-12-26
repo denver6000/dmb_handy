@@ -33,9 +33,11 @@ import com.dmballesteros.dmbhandy.ui.printer.ProblemKind
 import com.dmballesteros.dmbhandy.ui.theme.DMBHandyTheme
 import com.dmballesteros.dmbhandy.ui.workshop.AddActions
 import com.dmballesteros.dmbhandy.ui.workshop.EditActions
+import com.dmballesteros.dmbhandy.ui.workshop.PrinterActions
 import com.dmballesteros.dmbhandy.ui.workshop.PrinterPage
 import com.dmballesteros.dmbhandy.ui.workshop.Workshop
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,7 +81,8 @@ class SceneTestActivity : ComponentActivity() {
         val editor = remember { EditPrinterViewModel(store) }
         val editState by editor.state.collectAsState()
         val scope = rememberCoroutineScope()
-        val samples = samplePrinters(print).associateBy { it.id }
+        var lights by remember { mutableStateOf(mapOf(1L to true, 2L to false)) }
+        val samples = samplePrinters(print, lights).associateBy { it.id }
         val pages = store.profiles.collectAsState().value.map {
             val page = samples[it.id] ?: PrinterPage(it.id, it.name, PrinterModel.fromSerial(it.serial), PrinterUiState(status = ConnectionStatus.Connecting))
             page.copy(name = it.name, host = it.host, serial = it.serial)
@@ -88,6 +91,14 @@ class SceneTestActivity : ComponentActivity() {
             pages, places, onSavePlaces = { places = it }, form = state,
             addActions = remember { AddActions(form::reset, form::onFieldChange, form::next, form::back) }, editForm = editState,
             editActions = remember { EditActions(editor::edit, editor::onFieldChange, editor::save, editor::reset) { scope.launch { store.delete(it) } } },
+            // The pretend P1S switches its light, and the A1 never answers.
+            actionsFor = { id ->
+                PrinterActions(switchLight = { isOn ->
+                    delay(if (id == 1L) 800 else 5000)
+                    if (id == 1L) lights += id to isOn
+                    id == 1L
+                })
+            },
             startAt = near, onFrame = frames::add,
         )
     }
@@ -118,23 +129,23 @@ private class PretendStore : PrinterProfileRepository {
     override suspend fun accessCode(id: Long) = AccessCodeResult.MustReenter
 }
 
-private fun samplePrinters(print: PrintViewState): List<PrinterPage> {
-    fun printing(vararg spools: Pair<String, String>, trayNow: Int, unit: AmsUnit) = PrinterUiState(
+private fun samplePrinters(print: PrintViewState, lights: Map<Long, Boolean>): List<PrinterPage> {
+    fun printing(vararg spools: Pair<String, String>, trayNow: Int, unit: AmsUnit, id: Long) = PrinterUiState(
         status = ConnectionStatus.Connected,
         printer = PrinterStatus(
             nozzleTemp = 220.0, bedTemp = 60.0, progress = 58, remainingMinutes = 95, layer = 120, totalLayers = 240, printState = "RUNNING",
-            gcodeFile = "Benchy.gcode.3mf", printName = "Benchy", nozzleTarget = 220.0, bedTarget = 60.0, isLightOn = trayNow == 3,
+            gcodeFile = "Benchy.gcode.3mf", printName = "Benchy", nozzleTarget = 220.0, bedTarget = 60.0, isLightOn = lights[id],
             ams = AmsStatus(listOf(unit.copy(slots = spools.mapIndexed { i, (type, color) -> AmsSlot(i, type, color) })), trayNow),
         ),
     )
     return listOf(
         PrinterPage(
             1, "P1S Home", PrinterModel.P1S,
-            printing("ABS-S" to "FFFFFFFF", "ABS" to "000000FF", "PLA" to "6F5034FF", "PLA" to "F5547CFF", trayNow = 3, unit = AmsUnit(0, 5, 45.8)), print,
+            printing("ABS-S" to "FFFFFFFF", "ABS" to "000000FF", "PLA" to "6F5034FF", "PLA" to "F5547CFF", trayNow = 3, unit = AmsUnit(0, 5, 45.8), id = 1), print,
         ),
         PrinterPage(
             2, "Office A1", PrinterModel.A1,
-            printing("PLA" to "F1F3F4FF", "PLA" to "3FB8A0FF", "PLA" to "5A78D6FF", "PLA" to "FFB23EFF", trayNow = 1, unit = AmsUnit(0)), print,
+            printing("PLA" to "F1F3F4FF", "PLA" to "3FB8A0FF", "PLA" to "5A78D6FF", "PLA" to "FFB23EFF", trayNow = 1, unit = AmsUnit(0), id = 2), print,
         ),
         PrinterPage(3, "Garage P1S", PrinterModel.P1S, PrinterUiState(status = ConnectionStatus.Connecting, problem = "Can't reach the printer.", problemKind = ProblemKind.Unreachable)),
     )

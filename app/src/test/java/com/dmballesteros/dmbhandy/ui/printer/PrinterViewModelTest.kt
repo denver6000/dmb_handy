@@ -158,6 +158,57 @@ class PrinterViewModelTest {
         assertEquals(2, client.calls.count { it.startsWith("publish") })
     }
 
+    /** Presses Light, and keeps the answer once there is one. */
+    private fun pressLight(isOn: Boolean): () -> Boolean? {
+        var answer: Boolean? = null
+        CoroutineScope(dispatcher).launch { answer = viewModel.switchLight(isOn) }
+        return { answer }
+    }
+
+    private fun lightCommands() = client.calls.filter { "ledctrl" in it }
+
+    @Test
+    fun `the light is switched once the printer says so`() {
+        showPage()
+        client.report("""{"print":{"lights_report":[{"node":"chamber_light","mode":"off"}]}}""")
+        val answer = pressLight(true)
+
+        val expected = """publish device/$SERIAL/request {"system":{"sequence_id":"2","command":"ledctrl","led_node":"chamber_light","led_mode":"on",""" +
+            """"led_on_time":500,"led_off_time":500,"loop_times":1,"interval_time":1000}}"""
+        assertEquals(listOf(expected), lightCommands())
+        advance(3_000)
+        assertNull(answer())
+        assertEquals(false, printer?.isLightOn)
+
+        client.report("""{"print":{"lights_report":[{"node":"chamber_light","mode":"on"}]}}""")
+        assertEquals(true, answer())
+        assertEquals(true, printer?.isLightOn)
+    }
+
+    @Test
+    fun `a printer that never switches its light is not believed`() {
+        showPage()
+        val answer = pressLight(true)
+        advance(5_001)
+        assertEquals(false, answer())
+        assertEquals(1, lightCommands().size) // and not sent again
+    }
+
+    @Test
+    fun `a light switched without a connection is not sent later`() {
+        showPage()
+        advance(60_000)
+        client.incoming.close(MqttFailure.ConnectionLost(IOException()))
+        assertEquals(false, pressLight(true)())
+        advance(2_000)
+        assertEquals(ConnectionStatus.Connected, status)
+        assertEquals(emptyList<String>(), lightCommands())
+
+        // The full status has to wait a few minutes now, but the light doesn't.
+        pressLight(true)
+        assertEquals(1, lightCommands().size)
+    }
+
     @Test
     fun `removing a printer disconnects right away`() {
         showPage()
