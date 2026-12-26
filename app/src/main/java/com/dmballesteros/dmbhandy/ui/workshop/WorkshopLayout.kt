@@ -93,9 +93,11 @@ internal class Focus(
     val ams: Panel?,
     /** Lines to the panels, from the lit edges of what each one is about. */
     val links: List<Link>,
+    /** Has an AMS lite beside it, and its panels above it. */
+    val isLite: Boolean = false,
 )
 
-internal const val PRINT_PANEL_HEIGHT = 350f
+internal const val PRINT_PANEL_HEIGHT = 444f
 internal const val AMS_PANEL_HEIGHT = 270f
 internal const val LITE_PANEL_HEIGHT = 200f
 
@@ -111,13 +113,14 @@ internal fun focusOn(spot: Point3, hasAms: Boolean, isLite: Boolean): Focus {
     if (hasAms && isLite) {
         // An AMS lite takes up the space beside its printer, so there the panels float above them instead.
         return Focus(
-            spot, side, NearView(15f, 47f, 196f, 350f), NearView(15f, 24f, 185f, 284f),
-            print = panel(x + 14.4f, y + 21, z + 60, PRINT_PANEL_HEIGHT, true, 0.1f),
-            ams = panel(x + 15.6f, y + 21, z + 60, LITE_PANEL_HEIGHT, false, 0.1f),
+            spot, side, NearView(15f, 50f, 212f, 362f), NearView(15f, 24f, 185f, 284f),
+            print = panel(x + 14.4f, y + 21, z + 53, PRINT_PANEL_HEIGHT, true, 0.1f),
+            ams = panel(x + 15.6f, y + 21, z + 53, LITE_PANEL_HEIGHT, false, 0.1f),
             links = listOf(
-                Link(Point3(x - 4, y - 3, z + 43.5f), Point3(x - 4, y + 20, z + 60), PRINTER_OUTLINE),
-                Link(Point3(x + LITE_X - 5.4f, y + 7, z + 33), Point3(x + LITE_X - 5.4f, y + 21, z + 60), AMS_OUTLINE),
+                Link(Point3(x - 4, y - 3, z + 43.5f), Point3(x - 4, y + 20, z + 53), PRINTER_OUTLINE),
+                Link(Point3(x + LITE_X - 5.4f, y + 7, z + 33), Point3(x + LITE_X - 5.4f, y + 21, z + 53), AMS_OUTLINE),
             ),
+            isLite = true,
         )
     }
     val edge = x + side * 23
@@ -126,7 +129,8 @@ internal fun focusOn(spot: Point3, hasAms: Boolean, isLite: Boolean): Focus {
         spot, side,
         view = NearView(side * 23, if (hasAms) 40f else 24f, 184f, if (hasAms) 335f else 320f),
         smallView = if (hasAms) NearView(0f, 34f, 172f, 258f) else NearView(0f, 23f, 135f, 268f),
-        print = panel(edge, front, z + 1, PRINT_PANEL_HEIGHT, side < 0, 0.22f),
+        // Its keys hang in front of the edge of the bench.
+        print = panel(edge, front, z + 45 - PRINT_PANEL_HEIGHT * PANEL_CM, PRINT_PANEL_HEIGHT, side < 0, 0.22f),
         ams = if (hasAms) panel(edge, front, z + 47.5f, AMS_PANEL_HEIGHT, side < 0, 0.22f) else null,
         links = listOfNotNull(
             Link(Point3(x + side * 19.5f, y + 19.5f, z + 24), Point3(edge, front, z + 24), PRINTER_OUTLINE),
@@ -181,12 +185,14 @@ internal data class RoomCamera(
      * Turns a flat drawing into the [panel] in the room. This is [project] written as one 3 by 3 matrix, row by row,
      * for a drawing where the panel is [PANEL_WIDTH] times [scale] pixels wide.
      */
-    fun matrixFor(panel: Panel): FloatArray? {
-        val corner = toView(panel.topLeft)
+    fun matrixFor(panel: Panel): FloatArray? = matrixFor(panel.topLeft, panel.across, Point3(0f, 0f, -1f), PANEL_CM / scale)
+
+    /** The same for any flat surface, where one pixel of the drawing is [step] cm in the room. */
+    fun matrixFor(topLeft: Point3, acrossIt: Point3, downIt: Point3, step: Float): FloatArray? {
+        val corner = toView(topLeft)
         if (corner.z < 5f) return null
-        val step = PANEL_CM / scale
-        val across = Point3(panel.across dot right, panel.across dot up, panel.across dot forward) * step
-        val down = Point3(right.z, up.z, forward.z) * -step
+        val across = Point3(acrossIt dot right, acrossIt dot up, acrossIt dot forward) * step
+        val down = Point3(downIt dot right, downIt dot up, downIt dot forward) * step
         fun x(v: Point3) = (cx * v.z + focal * v.x) / corner.z
         fun y(v: Point3) = (cy * v.z - focal * v.y) / corner.z
         return floatArrayOf(

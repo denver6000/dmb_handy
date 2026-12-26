@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,10 +43,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -67,9 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -77,7 +74,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
@@ -89,7 +85,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -100,6 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dmballesteros.dmbhandy.ui.printer.PrintViewState
 import com.dmballesteros.dmbhandy.R
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry.Direction
 import com.dmballesteros.dmbhandy.data.printer.PrinterModel
@@ -108,7 +107,6 @@ import com.dmballesteros.dmbhandy.ui.edit.EditPrinterViewModel
 import com.dmballesteros.dmbhandy.ui.home.HomeViewModel
 import com.dmballesteros.dmbhandy.ui.printer.CameraState
 import com.dmballesteros.dmbhandy.ui.printer.LogLine
-import com.dmballesteros.dmbhandy.ui.printer.PrintViewState
 import com.dmballesteros.dmbhandy.ui.printer.PrinterViewModel
 import com.dmballesteros.dmbhandy.ui.theme.DMBHandyTheme
 import kotlinx.coroutines.CoroutineScope
@@ -287,7 +285,8 @@ internal fun Workshop(
         val usual = 395f / DESIGN_HEIGHT * height
         val half = PRINT_PANEL_HEIGHT / 2 * scale
         val keyboard = ime.getBottom(nowDensity)
-        val middle = if (keyboard > 0 && isTurned) min(usual, max((headerBottom + height - keyboard) / 2, headerBottom + half)) else usual
+        val top = max((headerBottom + height - keyboard) / 2 - EDIT_HEIGHT / 2 * scale, headerBottom)
+        val middle = if (keyboard > 0 && isTurned) min(usual, top + half) else usual
         val view = roomCamera(width, height, levels, Look(turn, yaw, pitch, zoom.value, close.value), target, aim, middle / height * DESIGN_HEIGHT)
         if (alone.value == 0f || target == null || focusId == NEW_PRINTER) return view
         val hasAms = target.ams != null
@@ -421,7 +420,7 @@ internal fun Workshop(
             },
             spin = { spin.floatValue },
             modifier = if (isSmall) {
-                Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 18.dp, bottom = 178.dp).size(120.dp, 68.dp)
+                Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 18.dp, bottom = 18.dp).size(120.dp, 68.dp)
             } else {
                 Modifier.fillMaxSize()
             },
@@ -513,6 +512,7 @@ internal fun Workshop(
             NearPanels(
                 page, focus, panel, isSmall, ::camera, { zoom.value * (1 - alone.value) }, { close.value }, { time.floatValue }, { spin.floatValue * 5 },
                 canTouch = !isAlone && near != null, card = remember { CardTurn(flip, scope) { turnCard(it) } }, form = editForm, actions = editActions,
+                shownLayer, onLayer = { shownLayer = it }, onRetryPrint = actionsFor(page.id).retryPrint,
                 onOpen = { panel = it; isVideoLarge = false },
                 onRemove = {
                     isRemoving = true
@@ -523,13 +523,12 @@ internal fun Workshop(
             if (near != null) {
                 NearHeader(page, onBack = ::leave, onLog = { isLogOpen = true })
                 if (!page.isOnline && panel != null && !isTurned) {
-                    Button3("See the connection log", Modifier.align(Alignment.Center).padding(top = 180.dp)) { isLogOpen = true }
+                    Button3("See the connection log", Modifier.align(Alignment.Center).padding(top = 274.dp)) { isLogOpen = true }
                 }
                 if (page.isOnline) NearControls(
-                    page, video, panel, isSmall, shownLayer, canSwitch = !isTurned,
+                    page, video, panel, isSmall, canSwitch = !isTurned,
                     onSwap = { isVideoLarge = !isVideoLarge; panel = null },
                     onSwitch = { panel = if (panel == PanelName.Print) PanelName.Ams else PanelName.Print },
-                    onLayer = { shownLayer = it; if (it != null) { panel = null; isVideoLarge = false } },
                     actions = actionsFor(page.id),
                 )
             }
@@ -680,36 +679,44 @@ private fun Modifier.cardSwipe(card: CardTurn): Modifier {
     )
 }
 
+/** Where the cards next to the large video start. The video is under the header and is 9/16 as high as it's wide. */
+private fun panelsBelowVideo(statusBar: Int, density: Float, width: Float) = statusBar + 86 * density + width * 9 / 16
+
 @Composable
 private fun BoxScope.NearPanels(
     page: PrinterPage, focus: Focus, open: PanelName?, isFlat: Boolean, camera: () -> RoomCamera, zoom: () -> Float, close: () -> Float,
     time: () -> Float, turn: () -> Float, canTouch: Boolean, card: CardTurn, form: EditPrinterUiState, actions: EditActions,
-    onOpen: (PanelName) -> Unit, onRemove: () -> Unit,
+    shownLayer: Int?, onLayer: (Int?) -> Unit, onRetryPrint: () -> Unit, onOpen: (PanelName) -> Unit, onRemove: () -> Unit,
 ) {
     val density = LocalDensity.current.density
     val scale = camera().scale
-    // Below the video, which starts under the header and is 9/16 as high as it's wide
-    val below = WindowInsets.statusBars.getTop(LocalDensity.current) + 86 * density + camera().width * 9 / 16
+    val below = panelsBelowVideo(WindowInsets.statusBars.getTop(LocalDensity.current), density, camera().width)
+    val flat = remember(focus, below, scale, camera().width, camera().height) { besideVideo(camera().width, camera().height, scale, below, focus.ams?.height) }
+    fun view() = if (isFlat) flat.camera else camera()
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(notice) {
+        delay(2500)
+        notice = null
+    }
     val showsBack by remember(card) { derivedStateOf { isBack(card.angle) } }
+    val isTurning by remember(card) { derivedStateOf { card.isMoving } }
     val isCardStill by remember(card, close) { derivedStateOf { close() == 1f && !card.isMoving } }
-    for ((name, panel) in listOf(PanelName.Print to focus.print, PanelName.Ams to focus.ams)) {
+    for ((name, panel) in listOf(PanelName.Print to if (isFlat) flat.print else focus.print, PanelName.Ams to if (isFlat) flat.ams else focus.ams)) {
         if (panel == null) continue
         val isOpen = open == name
         val isCard = name == PanelName.Print
         val hasDetails = isCard && showsBack
-        // Next to the large video, the panels lie flat below it.
-        fun matrix(): FloatArray? = if (!isFlat) camera().matrixFor(if (isCard) panel.turned(card.angle) else panel) else {
-            val k = 0.514f
-            val thin = if (isCard) abs(cos(card.angle)) else 1f
-            floatArrayOf(k * thin, 0f, (if (isCard) 12 + k * PANEL_WIDTH / 2 * (1 - thin) else 198f) * scale, 0f, k, below, 0f, 0f, 1f)
+        fun place() = if (isCard) panel.turned(card.angle) else panel
+        fun matrix(): FloatArray? = view().matrixFor(place())
+        // The panel you are not looking at fades out of the way.
+        fun seen(): Float {
+            val shown = if (open != null && !isOpen) (1 - close() * 2).coerceAtLeast(0f) else 1f
+            val isFromBehind = isCard && place().let { it.facing dot (view().position - it.center) } <= 0 // its text would be mirrored
+            return if (isFromBehind || isCard && abs(cos(card.angle)) < 0.02f) 0f else if (isFlat) 1f else shown * ((zoom() - 0.55f) / 0.45f).coerceIn(0f, 1f)
         }
         FloatingSheet(
             panel.height, scale, ::matrix,
-            alpha = {
-                // The panel you are not looking at fades out of the way.
-                val shown = if (open != null && !isOpen) (1 - close() * 2).coerceAtLeast(0f) else 1f
-                if (isCard && abs(cos(card.angle)) < 0.02f) 0f else if (isFlat) 1f else shown * ((zoom() - 0.55f) / 0.45f).coerceIn(0f, 1f)
-            },
+            alpha = ::seen,
             modifier = if (isOpen) Modifier else Modifier.clearAndSetSemantics {},
             isStill = isOpen && hasDetails && isCardStill,
         ) {
@@ -717,8 +724,8 @@ private fun BoxScope.NearPanels(
                 PanelName.Print -> when {
                     isOpen && hasDetails -> DetailsOpen(page, form, isCardStill, actions, time, onTurn = card::turn, onRemove)
                     hasDetails -> DetailsFar(page)
-                    isOpen -> PrintPanelOpen(page, time)
-                    else -> PrintPanelFar(page)
+                    isOpen -> PrintPanelOpen(page, notice, time)
+                    else -> PrintPanelFar(page, shownLayer, notice)
                 }
                 PanelName.Ams -> if (isOpen) AmsPanelOpen(page, time, turn) else AmsPanelFar(page)
             }
@@ -738,7 +745,9 @@ private fun BoxScope.NearPanels(
                     else -> "${page.amsName} data. Zoom in"
                 },
             ) { onOpen(name) }
-            if (hasDetails) for ((field, top, bottom) in DETAIL_ZONES) TouchBox(
+            // A swipe can start on one of these, or on a key of the other side. If that disappears, the swipe stops halfway.
+            // So both stay until the card has turned.
+            if (hasDetails || isCard && isTurning) for ((field, top, bottom) in DETAIL_ZONES) TouchBox(
                 corners(0f, top, PANEL_WIDTH, bottom), swipe, if (field == null) "Remove printer" else "Change the ${field.label}",
             ) {
                 if (field == null) onRemove() else {
@@ -754,6 +763,24 @@ private fun BoxScope.NearPanels(
             // Straight ahead, the card can be turned as well. A tap goes back, like anywhere else.
             Box(Modifier.fillMaxSize()) { SwipeBox(whole, swipe) }
         }
+        if (!isCard || hasDetails && !isTurning || !page.isOnline) continue
+        if (open == null && canTouch && page.isPrinting) {
+            if (page.hasShape) LayerSlider(
+                page, shownLayer, ::matrix, scale, corners(BAR_LEFT, BAR_MIDDLE - 22, BAR_RIGHT, BAR_MIDDLE + 22), least = 40 * density,
+            ) {
+                notice = null // so you see the layer you slide to
+                onLayer(it)
+            }
+            val button = smallButton(page, shownLayer)
+            if (button != null && notice == null) TouchBox(
+                SMALL_BUTTON.run { corners(left, top - 4, right, bottom + 10) }, swipe, if (button == "Live") "Back to the live layer" else button,
+            ) { if (page.print is PrintViewState.Failed) onRetryPrint() else onLayer(null) }
+        }
+        val message = notice ?: page.layerMessage(shownLayer)
+        Placed(corners(BAR_LEFT, 224f, 200f, 250f), 0f) {
+            Box(Modifier.semantics { contentDescription = message; liveRegion = LiveRegionMode.Polite })
+        }
+        CardKeys(page, ::place, ::view, { if (isBack(card.angle)) 0f else seen() }, canTouch && (open == null || isOpen && close() == 1f), swipe) { notice = it }
     }
 }
 
@@ -763,8 +790,10 @@ private fun FloatArray.apply(x: Float, y: Float): Offset {
 }
 
 @Composable
-private fun TouchBox(corners: () -> List<Offset>?, modifier: Modifier, label: String, least: Float = 0f, onClick: () -> Unit) = Placed(corners, least) {
-    Box(modifier.semantics { contentDescription = label }.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick))
+internal fun TouchBox(
+    corners: () -> List<Offset>?, modifier: Modifier, label: String, least: Float = 0f, source: MutableInteractionSource? = null, onClick: () -> Unit,
+) = Placed(corners, least) {
+    Box(modifier.semantics { contentDescription = label }.clickable(interactionSource = source, indication = null, role = Role.Button, onClick = onClick))
 }
 
 @Composable
@@ -772,7 +801,7 @@ private fun SwipeBox(corners: () -> List<Offset>?, modifier: Modifier) = Placed(
 
 /** Puts [content] over the box on the screen that holds all [corners], and makes it at least [least] pixels wide and high. */
 @Composable
-private fun Placed(corners: () -> List<Offset>?, least: Float, content: @Composable () -> Unit) = Layout(content) { measurables, constraints ->
+internal fun Placed(corners: () -> List<Offset>?, least: Float, content: @Composable () -> Unit) = Layout(content) { measurables, constraints ->
     val points = corners()
     fun edges(of: (Offset) -> Float): Pair<Float, Float> {
         val from = points?.minOf(of) ?: 0f
@@ -817,14 +846,13 @@ private fun Button3(text: String, modifier: Modifier = Modifier, background: Col
     color = ink, style = textStyle(15, 20, 600), maxLines = 1,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BoxScope.NearControls(
-    page: PrinterPage, video: ImageBitmap?, panel: PanelName?, isVideoLarge: Boolean, shownLayer: Int?, canSwitch: Boolean, onSwap: () -> Unit, onSwitch: () -> Unit,
-    onLayer: (Int?) -> Unit, actions: PrinterActions,
+    page: PrinterPage, video: ImageBitmap?, panel: PanelName?, isVideoLarge: Boolean, canSwitch: Boolean, onSwap: () -> Unit, onSwitch: () -> Unit,
+    actions: PrinterActions,
 ) {
     if (panel == null) Box(
-        Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 176.dp).size(124.dp, 72.dp)
+        Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp).size(124.dp, 72.dp)
             .then(if (isVideoLarge) Modifier else Modifier.clip(RoundedCornerShape(14.dp)).background(Color(0xFF07090A)))
             .border(2.dp, INK, RoundedCornerShape(14.dp))
             .semantics { contentDescription = if (isVideoLarge) "Make the 3D printer big" else "Make the live video big" }
@@ -842,86 +870,11 @@ private fun BoxScope.NearControls(
     }
     if (panel != null && page.hasAms && canSwitch) Text(
         if (panel == PanelName.Print) "Go to the ${page.amsName}" else "Go to the print",
-        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 170.dp).clip(RoundedCornerShape(14.dp))
+        Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp).clip(RoundedCornerShape(14.dp))
             .background(Color(0xF220252A)).border(1.5.dp, Color(0x61C8DAE6), RoundedCornerShape(14.dp))
             .clickable(role = Role.Button, onClick = onSwitch).padding(horizontal = 18.dp, vertical = 14.dp),
         color = INK, style = textStyle(16, 20, 600),
     )
-
-    Column(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(0f to Color(0x00101417), 0.4f to Color(0xEB101417)))
-            .navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 18.dp),
-        Arrangement.spacedBy(5.dp),
-    ) {
-        Row(Modifier.fillMaxWidth().height(36.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text(
-                when {
-                    page.print is PrintViewState.Loading -> page.print.message
-                    page.print is PrintViewState.Failed -> page.print.reason
-                    shownLayer != null -> "Showing layer $shownLayer of ${page.layers}"
-                    page.isPrinting -> "Layer ${page.layer} of ${page.layers}"
-                    else -> "Nothing is printing"
-                },
-                Modifier.weight(1f), color = INK, style = textStyle(15, 18, 500), maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-            if (page.print is PrintViewState.Failed) SmallAmber("Try again", actions.retryPrint)
-            else if (shownLayer != null) SmallAmber("Back to live") { onLayer(null) }
-        }
-        val last = page.layers.coerceAtLeast(2)
-        Slider(
-            value = (shownLayer ?: page.layer).toFloat().coerceIn(1f, last.toFloat()),
-            onValueChange = { onLayer(it.roundToInt()) },
-            enabled = page.hasShape,
-            valueRange = 1f..last.toFloat(),
-            modifier = Modifier.fillMaxWidth().height(32.dp).semantics { contentDescription = "Layer to show" },
-            thumb = { Box(Modifier.size(18.dp).background(if (page.hasShape) AMBER_INK else Color(0xFF7C8790), RoundedCornerShape(50))) },
-            track = { state ->
-                // The slider leaves half a thumb free on both sides. The line fills those too, like in the design.
-                Canvas(Modifier.fillMaxWidth().height(7.dp)) {
-                    val extra = 9.dp.toPx()
-                    val round = CornerRadius(size.height / 2)
-                    val part = ((state.value - 1) / (last - 1f)).coerceIn(0f, 1f)
-                    drawRoundRect(Color(0xFF5A636B), Offset(-extra, 0f), Size(size.width + 2 * extra, size.height), round)
-                    drawRoundRect(if (page.hasShape) AMBER_INK else Color(0xFF7C8790), Offset(-extra, 0f), Size(extra + size.width * part, size.height), round)
-                }
-            },
-            colors = SliderDefaults.colors(),
-        )
-        // TODO: these don't send anything yet, so they're switched off.
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-            Control(if (page.isPaused) "Resume" else "Pause", INK, Color(0xFF15181B), Modifier.weight(1f)) {
-                drawRect(it, Offset(6f, 4f), Size(4f, 16f))
-                drawRect(it, Offset(14f, 4f), Size(4f, 16f))
-            }
-            Control("Stop", Color(0xF2333A41), Color(0xFFFFB3A3), Modifier.weight(1f)) {
-                drawRoundRect(it, Offset(5f, 5f), Size(14f, 14f), CornerRadius(2f))
-            }
-            Control("Light", Color(0xF2333A41), INK, Modifier.weight(1f)) {
-                val bulb = Path().apply {
-                    moveTo(9f, 18f); lineTo(15f, 18f); moveTo(10f, 21f); lineTo(14f, 21f)
-                    moveTo(8.5f, 15f); cubicTo(3.5f, 11f, 6f, 4f, 12f, 4f); cubicTo(18f, 4f, 20.5f, 11f, 15.5f, 15f); close()
-                }
-                drawPath(bulb, it, style = Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
-        }
-    }
-}
-
-@Composable
-private fun SmallAmber(text: String, onClick: () -> Unit) = Text(
-    text,
-    Modifier.clip(RoundedCornerShape(12.dp)).background(AMBER_INK).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
-    color = Color(0xFF1E1400), style = textStyle(15, 20, 600),
-)
-
-@Composable
-private fun Control(label: String, background: Color, ink: Color, modifier: Modifier, icon: DrawScope.(Color) -> Unit) = Column(
-    modifier.height(60.dp).alpha(0.45f).clip(RoundedCornerShape(16.dp)).background(background)
-        .clearAndSetSemantics { contentDescription = "$label, not available yet" },
-    Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
-) {
-    Canvas(Modifier.size(22.dp)) { scale(size.width / 24, Offset.Zero) { icon(ink) } }
-    Text(label, color = ink, style = textStyle(15, 18, 600))
 }
 
 @Composable

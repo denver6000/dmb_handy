@@ -47,7 +47,7 @@ class WorkshopLayoutTest {
         val focus = focusOn(Point3(-27f, 30f, 75f), hasAms = true, isLite = false)
         val matrix = camera(room.copy(zoom = 1f, close = 1f), focus, focus.print.aim).matrixFor(focus.print)!!
         // 350 wide, in the middle of the 390 wide screen, not turned or stretched
-        val expected = floatArrayOf(1f, 0f, 20f, 0f, 1f, 395f - 175f, 0f, 0f, 1f)
+        val expected = floatArrayOf(1f, 0f, 20f, 0f, 1f, 395f - PRINT_PANEL_HEIGHT / 2, 0f, 0f, 1f)
         for (i in expected.indices) assertEquals("number $i", expected[i], matrix[i], 0.02f)
     }
 

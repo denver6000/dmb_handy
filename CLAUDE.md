@@ -36,7 +36,11 @@ I'm building this to learn the ins and outs, not only to get a finished app.
 - In the 3D Workshop, draw the AMS only when one is detected, shaped like the real one: the closed AMS on top of a
   P1S, the open AMS lite beside an A1.
 - Up close, print and AMS data float in the scene as 3D panels next to the printer. Tapping a panel moves the
-  camera to it. Pause, Stop, Light and the layer slider stay at the bottom of the screen.
+  camera to it.
+- Pause, Stop and Light are thick keys on the lower part of the print card and turn along with it (`Controls.kt`). The
+  card's progress bar is also the layer slider: it shows the printer's percentage, and follows the layer while you look at
+  another one, with "Live" to go back. No separate controls in the scene. Tried and rejected: a flat bar at the bottom, a
+  control box with a red stop button (its icons and colours didn't match the rest), and keys that float on their own.
 - The print in the scene has its real form, taken from the G-code (`data/gcode/`): the outer walls of each layer,
   stacked. Progress is the share of filament laid down, found from the layer and the printer's percentage. Without
   the file, fall back to the printer's percentage and no form.
@@ -57,7 +61,8 @@ I'm building this to learn the ins and outs, not only to get a finished app.
   mixed colour instead, like `LampLight` does.
 - Up close, the 3D edges of the printer light up in yellow and those of the AMS in blue, each with a line in the same
   colour to its panel (`Outlines.kt`). They replace the dots of the design boards. Nearer objects cover them.
-- Pause, Stop and Light are drawn but switched off, as they don't send anything yet.
+- Pause, Stop and Light don't send anything yet, and say so when pressed. Light glows when `lights_report` says that
+  `chamber_light` is on. That name comes from community docs and isn't checked on ours.
 - The print is one mesh with its layers stored from the bottom up. Showing fewer layers means drawing only the
   first part of it. The debug build has a second icon, "Handy 3D test", which never contacts a printer.
 

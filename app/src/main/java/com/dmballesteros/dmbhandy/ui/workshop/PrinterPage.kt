@@ -37,6 +37,9 @@ data class PrinterPage(
     val isPaused get() = status?.printState == PAUSED
     val hasShape get() = ready != null
 
+    /** Null when the printer didn't say. */
+    val isLightOn get() = status?.isLightOn
+
     /** By filament laid down when we know the shape, as that follows the 3D print. Otherwise the printer's own number. */
     val percent: Int?
         get() {

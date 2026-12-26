@@ -26,4 +26,18 @@ class StatusReportTest {
         assertNull(parse("""{"print":{"bed_temper":"""))
         assertNull(parse(""))
     }
+
+    @Test
+    fun `the light is read from its own lamp and kept until it changes`() {
+        val on = parse("""{"print":{"lights_report":[{"node":"work_light","mode":"flashing"},{"node":"chamber_light","mode":"on"}]}}""")!!
+        assertEquals(true, on.isLightOn)
+        assertEquals(true, on.mergedWith(parse("""{"print":{"bed_temper":61.0}}""")!!).isLightOn)
+        assertEquals(false, on.mergedWith(parse("""{"print":{"lights_report":[{"node":"chamber_light","mode":"off"}]}}""")!!).isLightOn)
+    }
+
+    @Test
+    fun `an unusual light report does not hide the rest`() {
+        assertEquals(PrinterStatus(bedTemp = 61.0), parse("""{"print":{"bed_temper":61.0,"lights_report":"on"}}"""))
+        assertEquals(PrinterStatus(), parse("""{"print":{"lights_report":[{"node":"work_light","mode":"on"}]}}"""))
+    }
 }

@@ -30,12 +30,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawStyle
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
@@ -57,6 +61,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dmballesteros.dmbhandy.ui.printer.PrintViewState
 import kotlin.math.roundToInt
 
 internal val INK = Color(0xFFF1F3F4)
@@ -163,31 +168,75 @@ private fun ProgressBar(percent: Int?, color: Int, height: Int) {
     }
 }
 
-/** The print panel as seen from the printer, with few and large words. */
+/**
+ * The progress bar, which is also a slider for the layers. It shows the printer's percentage, until you pick a layer to
+ * look at. Then it follows that layer, and a paler part shows how far the print really is.
+ */
 @Composable
-internal fun PrintPanelFar(page: PrinterPage) = Column(
-    Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 22.dp), Arrangement.SpaceBetween,
-) {
-    if (!page.isOnline) {
-        Box(Modifier.align(Alignment.End)) { ZoomIcon() }
-        Text("Can’t reach this printer", color = INK, style = numbers(54, 60))
-        Text("Tap for help", color = SOFT_INK, style = textStyle(30, 38))
-        return@Column
+private fun LayerBar(page: PrinterPage, shownLayer: Int?) = Canvas(Modifier.fillMaxWidth().height(44.dp)) {
+    val percent = (page.percent ?: 0) / 100f
+    val part = if (shownLayer == null) percent else ((shownLayer - 1) / (page.layers - 1).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    val color = Color(page.color)
+    val high = 20.dp.toPx()
+    val top = (size.height - high) / 2
+    val round = CornerRadius(high / 2)
+    fun bar(part: Float, color: Color, style: DrawStyle = Fill) =
+        drawRoundRect(color, Offset(0f, top), Size((size.width * part).coerceAtLeast(high), high), round, style)
+    bar(1f, Color(0xFF3A434A))
+    if (shownLayer != null && percent > 0) bar(percent, color.copy(alpha = 0.35f))
+    if (part > 0) {
+        bar(part, color)
+        // Black filament would disappear on the dark panel
+        if (color.luminance() < 0.05f) bar(part, Color(0x8CC8DAE6), Stroke(1.5.dp.toPx()))
     }
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-        val word = page.headline
-        if (word == null) Text(percentText(page.percent, 62), color = INK, style = numbers(124, 112))
-        else Text(word, color = INK, style = numbers(64, 112), maxLines = 1)
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ZoomIcon()
-            TurnIcon()
+    if (page.hasShape) {
+        val knob = Offset(size.width * part, size.height / 2)
+        drawCircle(Color(0x66000000), 20.dp.toPx(), knob + Offset(0f, 2.dp.toPx()))
+        drawCircle(INK, 17.dp.toPx(), knob)
+        drawCircle(color, 8.dp.toPx(), knob)
+    }
+}
+
+internal fun smallButton(page: PrinterPage, shownLayer: Int?): String? = when {
+    page.print is PrintViewState.Failed -> "Try again"
+    shownLayer != null -> "Live"
+    else -> null
+}
+
+/** The print panel as seen from the printer, with few and large words. [BAR_MIDDLE] and others say what you can touch. */
+@Composable
+internal fun PrintPanelFar(page: PrinterPage, shownLayer: Int?, notice: String?) = Box(Modifier.fillMaxSize().padding(horizontal = BAR_LEFT.dp)) {
+    if (!page.isOnline) {
+        Column(Modifier.fillMaxSize().padding(top = 18.dp, bottom = 22.dp), Arrangement.SpaceBetween) {
+            Box(Modifier.align(Alignment.End)) { ZoomIcon() }
+            Text("Can’t reach this printer", color = INK, style = numbers(54, 60))
+            Text("Tap for help", color = SOFT_INK, style = textStyle(30, 38))
         }
+        return@Box
+    }
+    val word = page.headline
+    if (word == null) Text(percentText(page.percent, 62), Modifier.offset(y = 8.dp), color = INK, style = numbers(124, 112))
+    else Text(word, Modifier.offset(y = 18.dp), color = INK, style = numbers(64, 112), maxLines = 1)
+    Column(Modifier.align(Alignment.TopEnd).offset(y = 18.dp), Arrangement.spacedBy(12.dp)) {
+        ZoomIcon()
+        TurnIcon()
     }
     if (page.isPrinting) {
-        Text(if (page.isPaused) "Paused" else page.timeLeft ?: "–", color = INK, style = numbers(44, 48), maxLines = 1)
-        ProgressBar(page.percent, page.color, 20)
+        Text(if (page.isPaused) "Paused" else page.timeLeft ?: "–", Modifier.offset(y = 131.dp), color = INK, style = numbers(44, 48), maxLines = 1)
+        Box(Modifier.offset(y = (BAR_MIDDLE - 22).dp)) { LayerBar(page, shownLayer) }
     }
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+    val button = smallButton(page, shownLayer).takeIf { notice == null }
+    val message = notice ?: page.layerMessage(shownLayer).takeIf { page.isPrinting }
+    if (message != null) Box(Modifier.offset(y = SMALL_BUTTON.top.dp).width((if (button == null) 302 else 194).dp).height(38.dp), Alignment.CenterStart) {
+        val isLong = message.length > if (button == null) 26 else 17
+        Text(message, color = INK, style = if (isLong) textStyle(18, 19, 500) else textStyle(24, 30, 500), maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+    if (button != null) Box(
+        Modifier.offset((SMALL_BUTTON.left - BAR_LEFT).dp, SMALL_BUTTON.top.dp).size((SMALL_BUTTON.right - SMALL_BUTTON.left).dp, 38.dp)
+            .background(AMBER_INK, RoundedCornerShape(12.dp)),
+        Alignment.Center,
+    ) { Text(button, color = Color(0xFF1E1400), style = textStyle(if (button.length > 5) 20 else 24, 30, 600), maxLines = 1) }
+    Row(Modifier.offset(y = 262.dp).fillMaxWidth(), Arrangement.SpaceBetween) {
         for ((label, heat) in listOf("Nozzle " to page.nozzle, "Bed " to page.bed)) {
             val text = buildAnnotatedString {
                 withStyle(SpanStyle(SOFT_INK, 28.sp, FontWeight.Medium, fontFamily = TEXT_FONT)) { append(label) }
@@ -200,7 +249,10 @@ internal fun PrintPanelFar(page: PrinterPage) = Column(
 
 /** The print panel straight ahead, with everything we know. */
 @Composable
-internal fun PrintPanelOpen(page: PrinterPage, time: () -> Float) = Column(Modifier.fillMaxSize().padding(16.dp), Arrangement.SpaceBetween) {
+internal fun PrintPanelOpen(page: PrinterPage, notice: String?, time: () -> Float) = Column(
+    // The keys are below it.
+    Modifier.fillMaxWidth().height((if (page.isOnline) 330f else PRINT_PANEL_HEIGHT).dp).padding(16.dp), Arrangement.SpaceBetween,
+) {
     if (!page.isOnline) {
         Text("Can’t reach this printer", Modifier.padding(top = 8.dp), color = INK, style = textStyle(24, 30, 600))
         Text(
@@ -221,7 +273,7 @@ internal fun PrintPanelOpen(page: PrinterPage, time: () -> Float) = Column(Modif
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            Text(if (page.isPrinting) "Layer ${page.layer} of ${page.layers}" else "Nothing is printing", color = INK, style = textStyle(15, 20, 500))
+            Text(notice ?: if (page.isPrinting) "Layer ${page.layer} of ${page.layers}" else "Nothing is printing", color = INK, style = textStyle(15, 20, 500))
             Text(page.filament, color = SOFT_INK, style = textStyle(15, 20, 500), maxLines = 1)
         }
         ProgressBar(if (page.isPrinting) page.percent else 0, page.color, 14)

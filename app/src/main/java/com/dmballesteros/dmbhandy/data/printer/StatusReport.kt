@@ -9,6 +9,10 @@ import kotlinx.serialization.json.decodeFromJsonElement
 @Serializable
 private data class StatusReport(val print: JsonObject? = null)
 
+/** One lamp, as described in community docs: chamber_light is on, off or flashing. */
+@Serializable
+private data class LightReport(val node: String? = null, val mode: String? = null)
+
 // A full report had 63 fields under "print", and we use a few of them.
 private val json = Json { ignoreUnknownKeys = true }
 
@@ -23,6 +27,7 @@ fun parseStatus(payload: ByteArray): PrinterStatus? = try {
         json.decodeFromJsonElement<PrinterStatus>(print).copy(
             ams = print.readOrNull("ams"),
             outsideSpool = print.readOrNull("vt_tray"),
+            isLightOn = print.readOrNull<List<LightReport>>("lights_report")?.find { it.node == "chamber_light" }?.mode?.let { it == "on" },
         )
     }
 } catch (_: IllegalArgumentException) {

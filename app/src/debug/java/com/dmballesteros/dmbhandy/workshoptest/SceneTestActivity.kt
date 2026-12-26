@@ -123,7 +123,7 @@ private fun samplePrinters(print: PrintViewState): List<PrinterPage> {
         status = ConnectionStatus.Connected,
         printer = PrinterStatus(
             nozzleTemp = 220.0, bedTemp = 60.0, progress = 58, remainingMinutes = 95, layer = 120, totalLayers = 240, printState = "RUNNING",
-            gcodeFile = "Benchy.gcode.3mf", printName = "Benchy", nozzleTarget = 220.0, bedTarget = 60.0,
+            gcodeFile = "Benchy.gcode.3mf", printName = "Benchy", nozzleTarget = 220.0, bedTarget = 60.0, isLightOn = trayNow == 3,
             ams = AmsStatus(listOf(unit.copy(slots = spools.mapIndexed { i, (type, color) -> AmsSlot(i, type, color) })), trayNow),
         ),
     )

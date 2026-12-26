@@ -30,9 +30,11 @@ data class PrinterStatus(
     /** What the nozzle and bed are heating to, in °C. 0 is off. The names come from community docs. */
     @SerialName("nozzle_target_temper") val nozzleTarget: Double? = null,
     @SerialName("bed_target_temper") val bedTarget: Double? = null,
-    // parseStatus reads these two by themselves, so that a problem in them can't hide the rest.
+    // parseStatus reads these by themselves, so that a problem in them can't hide the rest.
     @Transient val ams: AmsStatus? = null,
     @Transient val outsideSpool: AmsSlot? = null,
+    /** The light inside the printer. */
+    @Transient val isLightOn: Boolean? = null,
 ) {
     /** Null unless something is printing. While the printer still prepares, its file may not be there yet. */
     val job: PrintJob?
@@ -64,6 +66,7 @@ data class PrinterStatus(
             bedTarget = update.bedTarget ?: this.bedTarget,
             ams = update.ams?.let { this.ams?.mergedWith(it) ?: it } ?: this.ams,
             outsideSpool = update.outsideSpool?.let { this.outsideSpool?.mergedWith(it) ?: it } ?: this.outsideSpool,
+            isLightOn = update.isLightOn ?: this.isLightOn,
         )
         return newStatus
     }

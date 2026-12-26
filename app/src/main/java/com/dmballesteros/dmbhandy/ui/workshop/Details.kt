@@ -69,7 +69,7 @@ private val LINES = listOf(ProfileField.Name, ProfileField.Host, ProfileField.Ac
 
 /** The parts of the card that react to touch when seen from the printer: from which height to which. Null removes. */
 internal val DETAIL_ZONES: List<Triple<ProfileField?, Float, Float>> =
-    LINES.mapIndexed { i, field -> Triple(field, 74f + i * 68, 142f + i * 68) } + Triple(null, 278f, PRINT_PANEL_HEIGHT)
+    LINES.mapIndexed { i, field -> Triple(field, 74f + i * 96, 170f + i * 96) } + Triple(null, 362f, PRINT_PANEL_HEIGHT)
 
 internal val ProfileField.label
     get() = when (this) {
@@ -99,6 +99,9 @@ internal fun TurnIcon(size: Int = 44) = Canvas(Modifier.size(size.dp)) {
     }
 }
 
+/** How much of the card is used while typing. */
+internal const val EDIT_HEIGHT = 350f
+
 /** The details as seen from the printer. The heights match [DETAIL_ZONES]. */
 @Composable
 internal fun DetailsFar(page: PrinterPage) = Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 14.dp)) {
@@ -106,12 +109,12 @@ internal fun DetailsFar(page: PrinterPage) = Column(Modifier.fillMaxSize().paddi
         Text("Details", color = INK, style = numbers(44, 48))
         TurnIcon()
     }
-    for (field in LINES) Column(Modifier.height(68.dp)) {
-        Text(field.label, color = SOFT_INK, style = textStyle(22, 26), maxLines = 1)
-        Text(page.saved(field), color = INK, style = numbers(34, 38), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    for (field in LINES) Column(Modifier.height(96.dp)) {
+        Text(field.label, color = SOFT_INK, style = textStyle(26, 32), maxLines = 1)
+        Text(page.saved(field), color = INK, style = numbers(42, 46), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     Box(Modifier.fillMaxWidth().height(1.5.dp).background(Color(0xFF46515A)))
-    Box(Modifier.fillMaxWidth().height(66.dp), Alignment.CenterStart) { Text("Remove printer", color = DANGER_INK, style = numbers(34, 38)) }
+    Box(Modifier.fillMaxWidth().height(76.dp), Alignment.CenterStart) { Text("Remove printer", color = DANGER_INK, style = numbers(40, 44)) }
 }
 
 /** The details straight ahead. They only react to touch while [isStill]. */
@@ -158,7 +161,8 @@ private fun ChangeOne(page: PrinterPage, form: EditPrinterUiState, isStill: Bool
     val error = form.errorFor(field)
     val focus = remember { FocusRequester() }
     LaunchedEffect(isStill, field) { if (isStill) focus.requestFocus() }
-    Column(Modifier.fillMaxSize().padding(16.dp), Arrangement.SpaceBetween) {
+    // Only the upper part, as the keyboard may cover the rest
+    Column(Modifier.fillMaxWidth().height(EDIT_HEIGHT.dp).padding(16.dp), Arrangement.SpaceBetween) {
         Text(
             when (field) {
                 ProfileField.Name -> "Change the name"
