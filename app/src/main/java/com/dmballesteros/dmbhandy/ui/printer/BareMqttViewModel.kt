@@ -7,7 +7,7 @@ import com.dmballesteros.dmbhandy.data.bare.BareMqtt
 import com.dmballesteros.dmbhandy.data.mqtt.MqttFailure
 import com.dmballesteros.dmbhandy.data.mqtt.SocketConnector
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry
-import com.dmballesteros.dmbhandy.data.printer.P1sProtocol
+import com.dmballesteros.dmbhandy.data.printer.BambuProtocol
 import com.dmballesteros.dmbhandy.data.printer.PushAllLimiter
 import com.dmballesteros.dmbhandy.data.profile.AccessCodeResult
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
@@ -81,8 +81,8 @@ class BareMqttViewModel @Inject constructor(
 
         withContext(Dispatchers.IO) {
             // TCP and TLS: open the pipe, and check that it leads to our printer.
-            note("Connecting to ${profile.host}:${P1sProtocol.MQTT_PORT}")
-            val socket = connector.connect(profile.host, P1sProtocol.MQTT_PORT, profile.serial)
+            note("Connecting to ${profile.host}:${BambuProtocol.MQTT_PORT}")
+            val socket = connector.connect(profile.host, BambuProtocol.MQTT_PORT, profile.serial)
 
             // Cancelling can't interrupt a waiting read, but closing the socket can.
             val closer = launch(start = CoroutineStart.UNDISPATCHED) {

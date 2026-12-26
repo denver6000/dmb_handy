@@ -25,12 +25,24 @@ I'm building this to learn the ins and outs, not only to get a finished app.
 
 - Write our own minimal MQTT 3.1.1 client (QoS 0 only) instead of using a library. Keep it behind a
   small interface so Eclipse Paho can replace it if needed.
+- The app will be released for free to other users. Don't build in anything that only fits my printer, and
+  never commit real addresses, serial numbers or print names.
+- Also support printers in normal cloud mode, over the same local connection. Bambu's newer firmware is
+  reported to block Pause and Stop there, so the app should point to Bambu Handy instead. Not tested yet.
+- Support other Bambu models too. The first release covers P1P, P1S, A1 and A1 mini. The model comes from the
+  start of the serial number (`PrinterModel`), so users don't pick it.
+- Detect whether there is an AMS from the status (`print.ams.ams[]`). Never ask the user. With none, show the
+  outside spool.
+- In the 3D Workshop, draw the AMS only when one is detected, shaped like the real one: the closed AMS on top of a
+  P1S, the open AMS lite beside an A1.
+- Up close, print and AMS data float in the scene as 3D panels next to the printer. Tapping a panel moves the
+  camera to it. Pause, Stop, Light and the layer slider stay at the bottom of the screen.
 
 ## Printer interfaces
 
 All three are served by the printer over TLS. The login is user `bblp` plus the LAN access code, sent
-once per connection. Ports and certificates were checked on the real printer. Of the logins, only
-MQTT has been tested; camera and FTPS have not.
+once per connection. Ports and certificates were checked on the real printer. All
+three logins have been tested: MQTT and camera from the app, FTPS only from a computer.
 
 | Port | Protocol | Used for |
 |---|---|---|
@@ -60,6 +72,50 @@ MQTT has been tested; camera and FTPS have not.
 - Android accepts the `BBL CA` certificate without special settings; only the CN check is done by hand.
 - Status works with the names `nozzle_temper`, `bed_temper`, `mc_percent` and `mc_remaining_time`. That the
   last one is in minutes still comes from community docs.
+- Camera (port 6000): the documented 80-byte login works, with small-part-first numbers. Each picture has a
+  16-byte header that starts with its size, then a JPEG. Not checked: the rest of the header, the picture
+  rate, and what a wrong code does.
+
+### Observed over FTPS (2026-12-26, one print, `spike/ftps_gcode.py` on a computer)
+
+- `bblp` + access code, `PBSZ 0`, `PROT P` and passive mode work. `LIST` and `RETR` ran during a print.
+- The running print was in `/`, not `/cache/`. Its name was exactly the MQTT field `gcode_file`, ending in
+  `.gcode.3mf`. Community code also handles other cases, such as a path FTPS can't reach.
+- A `.3mf` is a zip with the G-code in `Metadata/plate_N.gcode`. N isn't always 1. The zip also has a small
+  picture of each plate, `Metadata/plate_N.png`.
+- 0.2 MB took 1.3 s including connecting, so the speed for large files is unknown.
+- In the G-code, `; CHANGE_LAYER` starts each layer, followed by `; Z_HEIGHT:`. The layer count matched
+  `total_layer_num`. Extrusion is relative (`M83`): a move with a positive `E` prints.
+- Each file connection continued the first connection's TLS session. Whether the printer requires that is
+  unknown, and it matters because Android makes it hard to do.
+
+### Observed AMS data (2026-12-26, during a print, `spike/ams_check.py`)
+
+- `print.ams.ams[]` lists each AMS with its `tray[]` slots: type (`tray_type`), colour (`tray_color`, RRGGBBAA)
+  and a name (`tray_sub_brands`). All four slots were filled in.
+- `tray_now` was `1` while slot 2 was printing, so it counts from 0. From the docs, not checked: it is
+  `AMS number * 4 + slot`, `254` is the outside spool and `255` is nothing loaded.
+- `remain` was `-1` (unknown) for all four slots, so don't rely on filament levels.
+- The print file numbers filaments differently from the AMS: filament 3 in the file was in slot 2. Use
+  `tray_now` to find the active spool.
+- `humidity` is a level, not a percentage: 5 is driest (shown as A) and 1 is most humid (E), going by Bambu
+  Studio's source. Ours sent 5. Bambu's wiki advises new desiccant from level C, which is 3 or lower.
+- `temp` is the air in the AMS in °C. Ours sent 45.8 during an ABS print; not compared with a thermometer.
+- From Bambu Studio's source, not checked on ours: the last hex digit of each AMS's `info` is its kind: 1 AMS,
+  2 AMS lite, 3 AMS 2 Pro, 4 AMS HT. Use it before guessing from the printer model.
+
+### Other models (from community code, nothing tested)
+
+| Models | Camera | Certificate |
+|---|---|---|
+| P1P, P1S, A1, A1 mini | JPEGs on port 6000 | `BBL CA` |
+| X1, X1C, X1E | RTSP video on port 322 | Probably `BBL CA` |
+| P2S, H2 series, X2D | RTSP on port 322; H2 needs a setting on the printer | Newer authorities, such as `BBL CA2 RSA` |
+
+- One P2S firmware hangs when offered TLS 1.3, so TLS 1.2 may have to be the maximum there.
+- H2C, H2D and X2D have two nozzles.
+- The first three characters of the serial suggest the model: `01P` P1S, `01S` P1P, `00M` X1C, `03W` X1E,
+  `030` A1 mini, `039` A1, `22E` P2S, `094` H2D.
 
 Protocol reference: https://github.com/Doridian/OpenBambuAPI
 

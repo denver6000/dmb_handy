@@ -8,17 +8,38 @@ import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry
 import com.dmballesteros.dmbhandy.data.printer.CannotConnect
 import com.dmballesteros.dmbhandy.data.printer.PrinterRepository
 import com.dmballesteros.dmbhandy.data.printer.PrinterStatus
+import com.dmballesteros.dmbhandy.data.printer.reconnecting
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
 import com.dmballesteros.dmbhandy.navigation.PrinterRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 private const val MAX_LOG_LINES = 200
+
+// Long enough to survive turning the phone, so that doesn't reconnect the camera.
+private const val CAMERA_LINGER_MILLIS = 5_000L
+
+// Status is small, so it may stay longer. This is also how often we may ask for the full status, so
+// after a disconnect we can usually ask again as soon as the page is back.
+private const val STATUS_LINGER_MILLIS = 5 * 60 * 1000L
 
 enum class ConnectionStatus { Disconnected, Connecting, Connected, Disconnecting }
 
@@ -29,6 +50,8 @@ data class PrinterUiState(
     val status: ConnectionStatus = ConnectionStatus.Disconnected,
     /** Null unless connected, so the page never shows values that may be out of date. */
     val printer: PrinterStatus? = null,
+    /** Why there is no connection, if we know. */
+    val problem: String? = null,
     val log: List<LogLine> = emptyList(),
 ) {
     fun withStatus(new: ConnectionStatus): PrinterUiState {
@@ -48,7 +71,14 @@ data class PrinterUiState(
     }
 }
 
-/** One printer: its live status, and a log of every packet. */
+sealed interface CameraState {
+    data object Off : CameraState
+    data object Connecting : CameraState
+    class Live(val jpeg: ByteArray) : CameraState
+    class Failed(val reason: String, val canRetry: Boolean = true) : CameraState
+}
+
+/** One printer: its live status and camera, and a log of every packet. Connects while the page is open. */
 @HiltViewModel
 class PrinterViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
@@ -58,10 +88,23 @@ class PrinterViewModel @Inject constructor(
     // Navigation stores each route argument under its property name.
     private val profileId: Long = checkNotNull(savedStateHandle[PrinterRoute::profileId.name])
 
-    private val _state = MutableStateFlow(PrinterUiState())
-    val state = _state.asStateFlow()
+    private val _state = MutableStateFlow(PrinterUiState(status = ConnectionStatus.Connecting))
+    private val connectionAttempts = MutableStateFlow(0)
 
-    private var connection: Job? = null
+    /** Watching this is what keeps the printer connected. */
+    val state: StateFlow<PrinterUiState> = channelFlow {
+        launch { connectionAttempts.collectLatest { stayConnected() } }
+        _state.collect { send(it) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STATUS_LINGER_MILLIS), _state.value)
+
+    private val cameraAttempts = MutableStateFlow(0)
+
+    /** Runs while the printer is connected and the page is visible, since pictures use a lot of data. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val camera: StateFlow<CameraState> =
+        combine(_state.map { it.status == ConnectionStatus.Connected }.distinctUntilChanged(), cameraAttempts) { isOn, _ -> isOn }
+            .flatMapLatest { isOn -> if (isOn) watchCamera() else flowOf(CameraState.Off) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(CAMERA_LINGER_MILLIS), CameraState.Off)
 
     init {
         viewModelScope.launch {
@@ -70,32 +113,54 @@ class PrinterViewModel @Inject constructor(
         }
     }
 
-    fun connect() {
-        if (_state.value.status != ConnectionStatus.Disconnected) return
-        setStatus(ConnectionStatus.Connecting)
-        connection = viewModelScope.launch {
-            try {
-                printers.status(profileId, onTrace = ::log).collect { status ->
-                    _state.update { it.withPrinter(status) }
+    /** For problems that don't go away by themselves. The others are retried without this. */
+    fun retry() = connectionAttempts.update { it + 1 }
+
+    private suspend fun stayConnected() {
+        _state.update { it.withStatus(ConnectionStatus.Connecting).copy(problem = null) }
+        try {
+            printers.status(profileId, onTrace = ::log)
+                .reconnecting { failure, wait ->
+                    note("${failure.explain()} Trying again in ${wait / 1000} s")
+                    _state.update { it.withStatus(ConnectionStatus.Connecting).copy(problem = failure.explain()) }
                 }
-            } catch (problem: CannotConnect) {
-                note(problem.explain())
-            } catch (failure: MqttFailure) {
-                note(failure.explain())
-            } finally {
-                note("Disconnected")
-                setStatus(ConnectionStatus.Disconnected)
-            }
+                .collect { status -> _state.update { it.withPrinter(status).copy(problem = null) } }
+        } catch (problem: CannotConnect) {
+            giveUp(problem.explain())
+        } catch (failure: MqttFailure) {
+            giveUp(failure.explain())
+        } finally {
+            note("Disconnected")
+            _state.update { it.withStatus(ConnectionStatus.Disconnected) }
         }
     }
 
-    fun disconnect() {
-        val running = connection?.takeIf { it.isActive } ?: return
-        setStatus(ConnectionStatus.Disconnecting)
-        running.cancel()
+    private fun giveUp(reason: String) {
+        note(reason)
+        _state.update { it.copy(problem = reason) }
     }
 
-    private fun setStatus(status: ConnectionStatus) = _state.update { it.withStatus(status) }
+    fun retryCamera() = cameraAttempts.update { it + 1 }
+
+    private fun watchCamera(): Flow<CameraState> = flow {
+        emit(CameraState.Connecting)
+        val pictures = printers.camera(profileId, onTrace = ::log).reconnecting { failure, wait ->
+            note("Camera: ${failure.explain()} Trying again in ${wait / 1000} s")
+            emit(CameraState.Connecting) // hides the old picture
+        }
+        emitAll(pictures.map { CameraState.Live(it) })
+    }
+        .catch { problem ->
+            val reason = when (problem) {
+                is CannotConnect -> problem.explain()
+                // MQTT accepted the same code, so don't blame the code here.
+                is MqttFailure.ClosedDuringLogin -> "The printer closed the camera connection before sending a picture."
+                is MqttFailure -> problem.explain()
+                else -> throw problem
+            }
+            note("Camera: $reason")
+            emit(CameraState.Failed(reason, canRetry = problem !is CannotConnect.NoCameraSupport))
+        }
 
     private fun note(text: String) = log(TraceEntry(TraceEntry.Direction.Local, text))
 
@@ -105,6 +170,7 @@ class PrinterViewModel @Inject constructor(
 private fun CannotConnect.explain() = when (this) {
     is CannotConnect.NotSaved -> "This printer is no longer saved"
     is CannotConnect.NeedsAccessCode -> "Enter the access code again: the saved one can't be read"
+    is CannotConnect.NoCameraSupport -> "The ${model.label} camera isn't supported yet."
 }
 
 internal fun MqttFailure.explain() = when (this) {

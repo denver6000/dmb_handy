@@ -1,5 +1,6 @@
 package com.dmballesteros.dmbhandy.data.printer
 
+import com.dmballesteros.dmbhandy.data.camera.WatchCamera
 import com.dmballesteros.dmbhandy.data.mqtt.Connect
 import com.dmballesteros.dmbhandy.data.mqtt.IncomingPacket
 import com.dmballesteros.dmbhandy.data.mqtt.MqttFailure
@@ -21,12 +22,14 @@ import javax.inject.Inject
 sealed class CannotConnect : Exception() {
     class NotSaved : CannotConnect()
     class NeedsAccessCode : CannotConnect()
+    class NoCameraSupport(val model: PrinterModel) : CannotConnect()
 }
 
-/** Turns a saved printer into its live status. */
+/** Turns a saved printer into its live status and camera. */
 class PrinterRepository @Inject constructor(
     private val profiles: PrinterProfileRepository,
     private val connect: Connect,
+    private val watchCamera: WatchCamera,
     private val pushAllLimiter: PushAllLimiter,
 ) {
     /**
@@ -39,7 +42,7 @@ class PrinterRepository @Inject constructor(
      * @throws MqttFailure when connecting fails or the connection is lost
      */
     fun status(profileId: Long, onTrace: (TraceEntry) -> Unit = {}): Flow<PrinterStatus> = flow {
-        val target = targetFor(profileId)
+        val target = targetFor(profileId, BambuProtocol.MQTT_PORT)
         onTrace.note("Connecting to ${target.host}:${target.port}")
 
         emitAll(
@@ -49,24 +52,36 @@ class PrinterRepository @Inject constructor(
         )
     }.conflate() // Each value is complete, so a slow screen can skip to the newest one.
 
-    private suspend fun targetFor(profileId: Long): MqttTarget {
+    /**
+     * The camera, as one JPEG after another. It has its own connection, separate from [status], and
+     * fails in the same ways.
+     */
+    fun camera(profileId: Long, onTrace: (TraceEntry) -> Unit = {}): Flow<ByteArray> = flow {
+        val target = targetFor(profileId, BambuProtocol.CAMERA_PORT)
+        // An unknown model may still have this kind of camera, so only stop when we know it doesn't.
+        val model = PrinterModel.fromSerial(target.serial)
+        if (model != null && model.support != Support.Full) throw CannotConnect.NoCameraSupport(model)
+        emitAll(watchCamera(target, onTrace))
+    }
+
+    private suspend fun targetFor(profileId: Long, port: Int): MqttTarget {
         val profile = profiles.get(profileId) ?: throw CannotConnect.NotSaved()
         val accessCode = when (val result = profiles.accessCode(profileId)) {
             is AccessCodeResult.Available -> result.code
             AccessCodeResult.MustReenter -> throw CannotConnect.NeedsAccessCode()
         }
-        return MqttTarget(profile.host, P1sProtocol.MQTT_PORT, profile.serial, P1sProtocol.USERNAME, accessCode)
+        return MqttTarget(profile.host, port, profile.serial, BambuProtocol.USERNAME, accessCode)
     }
 
     /** What we send: subscribe, then ask for the full status now or as soon as the limit allows. */
     private fun requests(serial: String, onTrace: (TraceEntry) -> Unit): Flow<ByteArray> = flow {
-        emit(PacketCodec.subscribe(P1sProtocol.reportTopic(serial)))
+        emit(PacketCodec.subscribe(BambuProtocol.reportTopic(serial)))
         while (!pushAllLimiter.tryAcquire(serial)) {
             val wait = pushAllLimiter.millisUntilAllowed(serial)
             onTrace.note("Asked for the full status less than 5 minutes ago. Asking again in ${wait / 1000} s")
             delay(wait)
         }
-        emit(PacketCodec.publish(P1sProtocol.requestTopic(serial), P1sProtocol.PUSH_ALL.toByteArray()))
+        emit(PacketCodec.publish(BambuProtocol.requestTopic(serial), BambuProtocol.PUSH_ALL.toByteArray()))
     }
 }
 

@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dmballesteros.dmbhandy.R
+import com.dmballesteros.dmbhandy.data.printer.PrinterModel
+import com.dmballesteros.dmbhandy.data.printer.Support
 import com.dmballesteros.dmbhandy.data.profile.ProfileField
 import com.dmballesteros.dmbhandy.ui.theme.DMBHandyTheme
 
@@ -109,7 +111,7 @@ private fun EditPrinterContent(
                 onValueChange = { onFieldChange(ProfileField.Serial, it) },
                 error = errorFor(ProfileField.Serial, "The serial has 15 letters or digits")
                     ?: "This printer is already saved".takeIf { state.serialAlreadySaved },
-                hint = "On the printer: bottom of Settings",
+                hint = modelNote(state.serial) ?: "On the printer: bottom of Settings",
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Characters,
                     autoCorrectEnabled = false,
@@ -156,6 +158,16 @@ private fun AccessCodeField(value: String, onValueChange: (String) -> Unit, erro
             }
         },
     )
+}
+
+/** Says which model a serial belongs to, and what won't work with it. Null while we can't tell. */
+internal fun modelNote(serial: String): String? {
+    val model = PrinterModel.fromSerial(serial) ?: return null
+    return when (model.support) {
+        Support.Full -> "Model: ${model.label}"
+        Support.NoCamera -> "Model: ${model.label}. Its camera isn't supported yet."
+        Support.NotYet -> "Model: ${model.label}. It isn't supported yet, so it won't connect."
+    }
 }
 
 /** A text field that shows its error in place of its hint. */

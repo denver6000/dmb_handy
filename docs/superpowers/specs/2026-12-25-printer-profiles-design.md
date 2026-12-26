@@ -30,7 +30,7 @@ that the client has real saved credentials to connect with.
 Printers                     Add / Edit printer
 +-----------------------+    +-----------------------+
 | Garage P1S          : |    | Name         [      ] |
-| 10.66.0.248           |    | IP address   [      ] |
+| 192.168.1.20           |    | IP address   [      ] |
 +-----------------------+    | Serial       [      ] |
 |                   (+) |    | Access code  [......] |
 +-----------------------+    |                [Save] |

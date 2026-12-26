@@ -138,7 +138,7 @@ private fun describeSent(packet: ByteArray) = when (packet[0].toInt() and 0xFF) 
 }
 
 /** Stopping a coroutine doesn't interrupt a waiting read, but closing the socket does. */
-private suspend fun closeWhenStopped(socket: Socket) {
+internal suspend fun closeWhenStopped(socket: Socket) {
     try {
         awaitCancellation()
     } finally {
@@ -151,14 +151,14 @@ private suspend fun closeWhenStopped(socket: Socket) {
 }
 
 /** Closing the socket ourselves also makes [action] fail. That isn't a real failure, so it is hidden. */
-private inline fun <T> CoroutineScope.unlessStopped(action: () -> T): T = try {
+internal inline fun <T> CoroutineScope.unlessStopped(action: () -> T): T = try {
     action()
 } catch (failure: MqttFailure) {
     ensureActive()
     throw failure
 }
 
-private inline fun <T> orLost(action: () -> T): T = try {
+internal inline fun <T> orLost(action: () -> T): T = try {
     action()
 } catch (e: ProtocolException) {
     throw MqttFailure.InvalidPacket(e)

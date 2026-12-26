@@ -2,6 +2,7 @@ package com.dmballesteros.dmbhandy.ui.printer
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import com.dmballesteros.dmbhandy.data.camera.WatchCamera
 import com.dmballesteros.dmbhandy.data.mqtt.Connect
 import com.dmballesteros.dmbhandy.data.mqtt.IncomingPacket
 import com.dmballesteros.dmbhandy.data.mqtt.MqttFailure
@@ -14,11 +15,13 @@ import com.dmballesteros.dmbhandy.data.profile.AccessCodeResult
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfile
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
 import com.dmballesteros.dmbhandy.data.profile.SaveResult
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -40,15 +43,17 @@ class PrinterViewModelTest {
     private val dispatcher = UnconfinedTestDispatcher()
     private val profiles = FakeProfiles()
     private val client = FakeConnection()
+    private val camera = FakeCamera()
     private val viewModel by lazy {
         val limiter = PushAllLimiter { dispatcher.scheduler.currentTime }
         PrinterViewModel(
             SavedStateHandle(mapOf("profileId" to 1L)),
             profiles,
-            PrinterRepository(profiles, client.connect, limiter),
+            PrinterRepository(profiles, client.connect, camera.watch, limiter),
         )
     }
     private val status get() = viewModel.state.value.status
+    private val problem get() = viewModel.state.value.problem
     private val printer get() = viewModel.state.value.printer
     private val log get() = viewModel.state.value.log.map { it.entry.description }
 
@@ -60,7 +65,7 @@ class PrinterViewModelTest {
 
     @Test
     fun `connecting logs in, subscribes and asks for the full status`() {
-        viewModel.connect()
+        showPage()
 
         assertEquals("Garage", viewModel.state.value.name)
         assertEquals(ConnectionStatus.Connected, status)
@@ -77,7 +82,7 @@ class PrinterViewModelTest {
 
     @Test
     fun `updates are merged into what is already known`() {
-        viewModel.connect()
+        showPage()
         assertEquals(PrinterStatus(), printer)
 
         client.report("""{"print":{"nozzle_temper":210.0,"bed_temper":60.0,"mc_percent":42,"mc_remaining_time":95}}""")
@@ -88,77 +93,218 @@ class PrinterViewModelTest {
     }
 
     @Test
-    fun `losing the connection clears the values`() {
-        viewModel.connect()
+    fun `losing the connection clears the values and connects again`() {
+        showPage()
         client.report("""{"print":{"bed_temper":60.0}}""")
+        advance(60_000)
         client.incoming.close(MqttFailure.ConnectionLost(IOException()))
 
         assertNull(printer)
-        assertEquals(ConnectionStatus.Disconnected, status)
-        assertTrue("The connection was lost." in log)
+        assertEquals(ConnectionStatus.Connecting, status)
+        assertEquals("The connection was lost.", problem)
+
+        advance(2_000)
+        assertEquals(ConnectionStatus.Connected, status)
+        assertEquals(PrinterStatus(), printer)
+        assertNull(problem)
+        assertTrue(log.toString(), log.last().endsWith("Asking again in 238 s"))
+
+        fun requests() = client.calls.count { it.startsWith("publish") }
+        advance(237_000)
+        assertEquals(1, requests())
+        advance(2_000)
+        assertEquals(2, requests())
     }
 
     @Test
-    fun `reconnecting starts empty and asks for the full status once 5 minutes have passed`() {
-        viewModel.connect()
-        client.report("""{"print":{"bed_temper":60.0}}""")
-        dispatcher.scheduler.advanceTimeBy(60_000)
-        viewModel.disconnect()
-        assertNull(printer)
-        assertEquals(ConnectionStatus.Disconnected, status)
+    fun `an unreachable printer is tried again, waiting longer each time`() {
+        client.failure = MqttFailure.Unreachable(IOException())
+        showPage()
+        val attempts = listOf(2_000L, 5_000L, 10_000L, 30_000L, 30_000L).map { wait ->
+            advance(wait - 1)
+            val before = client.attempts
+            advance(1)
+            before to client.attempts
+        }
+        assertEquals(listOf(1 to 2, 2 to 3, 3 to 4, 4 to 5, 5 to 6), attempts)
 
-        viewModel.connect()
+        // A login that works starts the waits over.
+        client.failure = null
+        advance(30_000)
+        assertEquals(ConnectionStatus.Connected, status)
+        client.incoming.close(MqttFailure.ConnectionLost(IOException()))
+        advance(2_000)
+        assertEquals(ConnectionStatus.Connected, status)
+    }
+
+    @Test
+    fun `hiding the page disconnects after 5 minutes and showing it connects again`() {
+        val page = showPage()
+        page.cancel()
+        advance(299_000)
+        assertTrue(client.isOpen)
+        advance(2_000)
+        assertFalse(client.isOpen)
+
+        showPage()
+        assertEquals(ConnectionStatus.Connected, status)
         assertEquals(PrinterStatus(), printer)
-        assertTrue(log.toString(), log.last().endsWith("Asking again in 240 s"))
-        fun requests() = client.calls.count { it.startsWith("publish") }
-
-        dispatcher.scheduler.advanceTimeBy(239_000)
-        assertEquals(1, requests())
-        dispatcher.scheduler.advanceTimeBy(2_000)
-        assertEquals(2, requests())
+        assertEquals(2, client.calls.count { it.startsWith("publish") })
     }
 
     @Test
     fun `an unreadable code asks for it again without connecting`() {
         profiles.code = AccessCodeResult.MustReenter
-        viewModel.connect()
+        showPage()
 
-        assertTrue(client.calls.isEmpty())
-        assertTrue(log.first().startsWith("Enter the access code again"))
+        assertEquals(0, client.attempts)
+        assertTrue(problem!!.startsWith("Enter the access code again"))
         assertEquals(ConnectionStatus.Disconnected, status)
     }
 
     @Test
-    fun `a failure is explained and connecting can be tried again`() {
-        client.failure = MqttFailure.WrongPrinter("OTHER")
-        viewModel.connect()
+    fun `a wrong printer or code is not retried until the user asks`() {
+        for (failure in listOf(MqttFailure.WrongPrinter("OTHER"), MqttFailure.ClosedDuringLogin(IOException()))) {
+            client.failure = failure
+            client.attempts = 0
+            val page = showPage()
+            viewModel.retry()
+            val attempts = client.attempts
+            advance(120_000)
 
-        assertTrue(log.any { "that printer is OTHER" in it })
-        assertEquals(ConnectionStatus.Disconnected, status)
+            assertEquals(attempts, client.attempts)
+            assertEquals(failure.explain(), problem)
+            assertEquals(ConnectionStatus.Disconnected, status)
+            page.cancel()
+        }
 
         client.failure = null
-        viewModel.connect()
+        showPage()
+        viewModel.retry()
         assertEquals(ConnectionStatus.Connected, status)
+        assertNull(problem)
     }
 
     @Test
     fun `leaving the page closes the connection`() {
         val store = ViewModelStore().apply { put("printer", viewModel) }
-        viewModel.connect()
+        showPage()
         assertTrue(client.isOpen)
 
         store.clear()
         assertFalse(client.isOpen)
     }
 
+    /** Watches what the page watches. Cancel it to hide the page. */
+    private fun showPage() = CoroutineScope(dispatcher).launch {
+        launch { viewModel.state.collect {} }
+        launch { viewModel.camera.collect {} }
+    }
+
+    private fun advance(millis: Long) = dispatcher.scheduler.run {
+        advanceTimeBy(millis)
+        runCurrent()
+    }
+
+    @Test
+    fun `the camera runs only while connected and visible`() {
+        val page = showPage()
+        assertEquals("10.0.0.5:6000 $SERIAL bblp 12345678", camera.login)
+        assertEquals(CameraState.Connecting, viewModel.camera.value)
+        val jpeg = byteArrayOf(1)
+        camera.pictures.trySend(jpeg)
+        assertTrue((viewModel.camera.value as CameraState.Live).jpeg === jpeg)
+
+        page.cancel()
+        advance(4_000)
+        assertTrue(camera.isOpen)
+        advance(2_000)
+        assertFalse(camera.isOpen)
+        assertTrue(client.isOpen)
+
+        showPage()
+        assertTrue(camera.isOpen)
+        client.incoming.close(MqttFailure.ConnectionLost(IOException()))
+        assertFalse(camera.isOpen)
+        assertEquals(CameraState.Off, viewModel.camera.value)
+    }
+
+    @Test
+    fun `a model with a different camera still shows its status`() {
+        profiles.serial = "00M00A000000000"
+        showPage()
+
+        assertEquals(ConnectionStatus.Connected, status)
+        assertEquals(0, camera.opened)
+        val failed = viewModel.camera.value as CameraState.Failed
+        assertEquals("The X1C camera isn't supported yet.", failed.reason)
+        assertFalse(failed.canRetry)
+    }
+
+    @Test
+    fun `an unknown model still tries the camera`() {
+        profiles.serial = "99Z00A000000000"
+        showPage()
+
+        assertEquals(1, camera.opened)
+    }
+
+    @Test
+    fun `a camera failure leaves the status running`() {
+        showPage()
+        camera.pictures.trySend(byteArrayOf(1))
+        camera.pictures.close(MqttFailure.ConnectionLost(IOException()))
+        assertEquals(CameraState.Connecting, viewModel.camera.value) // the old picture is gone at once
+        advance(2_000)
+        assertEquals(2, camera.opened)
+
+        // Without a picture in between, the next wait is longer.
+        camera.pictures.close(MqttFailure.ConnectionLost(IOException()))
+        advance(4_999)
+        assertEquals(2, camera.opened)
+        advance(1)
+        assertEquals(3, camera.opened)
+
+        camera.pictures.close(MqttFailure.InvalidPacket(IOException("bad")))
+        advance(120_000)
+        assertTrue(viewModel.camera.value is CameraState.Failed)
+        assertEquals(3, camera.opened)
+        assertEquals(ConnectionStatus.Connected, status)
+
+        viewModel.retryCamera()
+        assertEquals(4, camera.opened)
+        assertEquals(CameraState.Connecting, viewModel.camera.value)
+    }
+
     @Test
     fun `the log keeps the last 200 lines`() {
         client.linesToLog = 300
-        viewModel.connect()
+        showPage()
 
         val lines = viewModel.state.value.log
         assertEquals(200, lines.size)
         assertEquals(200, lines.map { it.id }.distinct().size)
+    }
+}
+
+private class FakeCamera {
+    var opened = 0
+    var isOpen = false
+    var login = ""
+    var pictures = Channel<ByteArray>(Channel.UNLIMITED)
+
+    val watch = WatchCamera { target, _ ->
+        flow {
+            opened++
+            login = "${target.host}:${target.port} ${target.serial} ${target.username} ${target.password}"
+            pictures = Channel(Channel.UNLIMITED)
+            isOpen = true
+            try {
+                for (picture in pictures) emit(picture)
+            } finally {
+                isOpen = false
+            }
+        }
     }
 }
 
@@ -167,6 +313,7 @@ private class FakeConnection {
     var failure: MqttFailure? = null
     var isOpen = false
     var linesToLog = 1
+    var attempts = 0
     var incoming = Channel<IncomingPacket.Publish>(Channel.UNLIMITED)
 
     fun report(json: String) {
@@ -175,6 +322,7 @@ private class FakeConnection {
 
     val connect = Connect { target, outgoing, onTrace ->
         channelFlow {
+            attempts++
             failure?.let { throw it }
             calls += "login ${target.host}:${target.port} ${target.serial} ${target.username} ${target.password}"
             repeat(linesToLog) { onTrace(TraceEntry(TraceEntry.Direction.Local, "from client")) }
@@ -200,9 +348,10 @@ private class FakeConnection {
 
 internal class FakeProfiles : PrinterProfileRepository {
     var code: AccessCodeResult = AccessCodeResult.Available("12345678")
-    private val saved = PrinterProfile(1, "Garage", "10.0.0.5", SERIAL)
+    var serial = SERIAL
+    private val saved get() = PrinterProfile(1, "Garage", "10.0.0.5", serial)
 
-    override val profiles = flowOf(listOf(saved))
+    override val profiles get() = flowOf(listOf(saved))
     override suspend fun get(id: Long) = saved.takeIf { it.id == id }
     override suspend fun accessCode(id: Long) = code
     override suspend fun add(name: String, host: String, serial: String, accessCode: String) = SaveResult.Saved

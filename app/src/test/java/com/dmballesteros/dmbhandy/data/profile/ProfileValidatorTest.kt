@@ -21,14 +21,14 @@ class ProfileValidatorTest {
     @Test
     fun `accepts addresses and host names`() = assertHosts(
         emptySet(),
-        "10.66.0.248", "0.0.0.0", "255.255.255.255", "printer", "printer.local", "my-p1s.lan", "3dprinter",
+        "192.168.1.20", "0.0.0.0", "255.255.255.255", "printer", "printer.local", "my-p1s.lan", "3dprinter",
     )
 
     @Test
     fun `rejects malformed hosts`() = assertHosts(
         setOf(ProfileField.Host),
         "", " ", "10.66.0.999", "10.66.0", "10.66.0.1.5", "10.66.0.1.", "10..0.1", "010.1.1.1",
-        "http://10.66.0.248", "10.66.0.248:8883", "10.66.0.248 ", "my printer",
+        "http://192.168.1.20", "192.168.1.20:8883", "192.168.1.20 ", "my printer",
         "-printer", "printer-", "printer..local", "printer.",
     )
 

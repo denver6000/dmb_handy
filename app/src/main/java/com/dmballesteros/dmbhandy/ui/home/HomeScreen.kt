@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dmballesteros.dmbhandy.R
+import com.dmballesteros.dmbhandy.data.printer.PrinterModel
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfile
 import com.dmballesteros.dmbhandy.ui.theme.DMBHandyTheme
 
@@ -70,7 +71,10 @@ private fun HomeContent(
 private fun PrinterRow(printer: PrinterProfile, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(printer.name) },
-        supportingContent = { Text(printer.host) },
+        supportingContent = {
+            val model = PrinterModel.fromSerial(printer.serial)
+            Text(listOfNotNull(model?.label, printer.host).joinToString(" · "))
+        },
         leadingContent = { Icon(painterResource(R.drawable.ic_printer), contentDescription = null) },
         modifier = Modifier.clickable(onClick = onClick),
     )
@@ -82,8 +86,8 @@ private fun HomePreview() {
     DMBHandyTheme {
         HomeContent(
             printers = listOf(
-                PrinterProfile(1, "Garage P1S", "10.66.0.248", "01P00A000000000"),
-                PrinterProfile(2, "Office P1S", "10.66.0.31", "01P00B000000000"),
+                PrinterProfile(1, "Garage P1S", "192.168.1.20", "01P00A000000000"),
+                PrinterProfile(2, "Office", "192.168.1.21", "03900B000000000"),
             ),
             onAddPrinter = {},
             onOpenPrinter = {},

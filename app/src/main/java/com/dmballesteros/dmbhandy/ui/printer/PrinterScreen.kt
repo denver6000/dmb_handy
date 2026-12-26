@@ -1,16 +1,25 @@
 package com.dmballesteros.dmbhandy.ui.printer
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -24,11 +33,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -38,46 +53,100 @@ import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry.Direction
 import com.dmballesteros.dmbhandy.data.printer.PrinterStatus
 import com.dmballesteros.dmbhandy.ui.theme.DMBHandyTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @Composable
 fun PrinterScreen(onBack: () -> Unit, viewModel: PrinterViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val camera by viewModel.camera.collectAsStateWithLifecycle()
 
-    PrinterContent(state, onConnect = viewModel::connect, onDisconnect = viewModel::disconnect, onBack = onBack)
+    PrinterContent(
+        state,
+        camera,
+        onRetry = viewModel::retry,
+        onRetryCamera = viewModel::retryCamera,
+        onBack = onBack,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PrinterContent(
     state: PrinterUiState,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
+    camera: CameraState,
+    onRetry: () -> Unit,
+    onRetryCamera: () -> Unit,
     onBack: () -> Unit,
 ) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(state.name) },
+                title = {
+                    Column {
+                        Text(state.name)
+                        Text(
+                            state.status.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
                     }
                 },
-                actions = { ConnectButton(state.status, onConnect, onDisconnect) },
             )
         },
     ) { innerPadding ->
-        Column(Modifier.padding(innerPadding)) {
-            if (state.printer != null) {
-                StatusValues(state.printer, Modifier.padding(16.dp))
-            } else {
-                Text(state.status.label, Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+        BoxWithConstraints(Modifier.padding(innerPadding)) {
+            val maxValuesHeight = maxHeight * 0.7f
+            Column {
+                // Scrolls by itself, so several AMS units can't push the log off the page.
+                Column(Modifier.heightIn(max = maxValuesHeight).verticalScroll(rememberScrollState())) {
+                    if (camera != CameraState.Off) CameraView(camera, onRetryCamera)
+                    if (state.printer != null) {
+                        StatusValues(state.printer, Modifier.padding(16.dp))
+                        FilamentView(state.printer.ams, state.printer.outsideSpool, Modifier.padding(16.dp))
+                    } else {
+                        ConnectionProblem(state, onRetry, Modifier.padding(16.dp))
+                    }
+                }
+                HorizontalDivider()
+                if (state.log.isNotEmpty()) ConnectionLog(state.log, Modifier.weight(1f))
             }
-            HorizontalDivider()
-            if (state.log.isNotEmpty()) ConnectionLog(state.log)
         }
     }
+}
+
+@Composable
+private fun CameraView(state: CameraState, onRetry: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        when (state) {
+            CameraState.Off -> Unit
+            CameraState.Connecting -> Text("Waiting for the camera…", color = Color.White)
+            is CameraState.Live -> CameraPicture(state.jpeg)
+            is CameraState.Failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(state.reason, Modifier.padding(horizontal = 16.dp), color = Color.White, textAlign = TextAlign.Center)
+                if (state.canRetry) TextButton(onClick = onRetry) { Text("Try again", color = Color.White) }
+            }
+        }
+    }
+}
+
+/** Keeps showing the previous picture until the new one is decoded, so it doesn't flicker. */
+@Composable
+private fun CameraPicture(jpeg: ByteArray) {
+    val picture by produceState<ImageBitmap?>(null, jpeg) {
+        val decoded = withContext(Dispatchers.Default) { BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) }
+        if (decoded != null) value = decoded.asImageBitmap()
+    }
+    picture?.let { Image(it, contentDescription = "Printer camera", Modifier.fillMaxSize()) }
 }
 
 private val ConnectionStatus.label
@@ -100,7 +169,7 @@ private fun StatusValues(status: PrinterStatus, modifier: Modifier = Modifier) {
 
 /** A dash means the printer hasn't told us yet. */
 @Composable
-private fun StatusRow(label: String, value: String?) {
+internal fun StatusRow(label: String, value: String?) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
         Text(value ?: "–", style = MaterialTheme.typography.titleMedium)
@@ -110,13 +179,16 @@ private fun StatusRow(label: String, value: String?) {
 internal fun formatMinutes(minutes: Int) =
     if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
 
+/** Shown in place of the values while there is no connection. */
 @Composable
-private fun ConnectButton(status: ConnectionStatus, onConnect: () -> Unit, onDisconnect: () -> Unit) {
-    when (status) {
-        ConnectionStatus.Disconnected -> TextButton(onClick = onConnect) { Text("Connect") }
-        ConnectionStatus.Connecting -> TextButton(onClick = onDisconnect) { Text("Cancel") }
-        ConnectionStatus.Connected -> TextButton(onClick = onDisconnect) { Text("Disconnect") }
-        ConnectionStatus.Disconnecting -> TextButton(onClick = {}, enabled = false) { Text("Disconnecting") }
+private fun ConnectionProblem(state: PrinterUiState, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(state.problem ?: state.status.label, style = MaterialTheme.typography.bodyLarge)
+        when {
+            state.problem == null -> Unit
+            state.status == ConnectionStatus.Connecting -> Text("Trying again…", style = MaterialTheme.typography.bodyLarge)
+            else -> TextButton(onClick = onRetry) { Text("Try again") }
+        }
     }
 }
 
@@ -189,8 +261,9 @@ private fun PrinterPreview() {
                 printer = PrinterStatus(nozzleTemp = 219.8, bedTemp = 60.0, progress = 42, remainingMinutes = 95),
                 log = entries.mapIndexed { index, entry -> LogLine(index.toLong(), entry) },
             ),
-            onConnect = {},
-            onDisconnect = {},
+            camera = CameraState.Connecting,
+            onRetry = {},
+            onRetryCamera = {},
             onBack = {},
         )
     }
