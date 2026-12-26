@@ -76,6 +76,8 @@ internal fun WorkshopScene(
     /** The printer to look at, and how far the camera has moved to it, from 0 to 1. */
     focusId: Long?,
     zoom: () -> Float,
+    /** How clearly to show the edges of the printer in focus and its AMS, from 0 to 1. */
+    outline: () -> Float,
     camera: () -> RoomCamera,
     spin: () -> Float,
     modifier: Modifier = Modifier,
@@ -121,6 +123,7 @@ internal fun WorkshopScene(
         for (printer in printers) key(printer.id) {
             val isFocus = printer.id == focusId
             Printer(printer, hasGuides = isFocus, dim = if (isFocus) { { 0f } } else roomDim, spot = { spotOf(printer.id) }, spin)
+            if (isFocus) PrinterOutline(printer, outline, spot = { spotOf(printer.id) }, spin)
         }
     }
 }
@@ -134,6 +137,17 @@ private fun CameraNode.follow(camera: RoomCamera) {
         Camera.Projection.PERSPECTIVE, -side(camera.cx), side(camera.width - camera.cx),
         -side(camera.height - camera.cy), side(camera.cy), near, 400.0,
     )
+}
+
+/** The edges of the printer in one colour, and those of its AMS in another. They match the lines to the panels. */
+@Composable
+private fun SceneScope.PrinterOutline(look: PrinterLook, strength: () -> Float, spot: () -> Point3, spin: () -> Float) {
+    Outline(remember(look.isOpen) { outline(printerEdges(look.isOpen), PRINTER_OUTLINE) }, strength) { Place(spot()) }
+    if (look.isOpen) Outline(remember { outline(openBedEdges(), PRINTER_OUTLINE) }, strength) {
+        Place(spot() + Motion(look, if (look.isMoving) spin() else 0f).bed)
+    }
+    val isLite = look.ams?.isLite ?: return
+    Outline(remember(isLite) { outline(amsEdges(isLite), AMS_OUTLINE) }, strength) { Place(spot()) }
 }
 
 @Composable

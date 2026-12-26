@@ -58,9 +58,12 @@ internal fun <T> following(read: () -> T): Flow<T> {
 /** What the room fades to around the printer that you are looking at. */
 private val DIMMED = rgb(0x101417)
 
+private fun dimmed(color: Int, dim: Float) = if (dim == 0f) color else color.mixedWith(DIMMED, dim)
+
 /** The order of drawing: see-through things go over solid ones. */
 private const val SOLID = 2
 private const val GLASS = 5
+private const val OUTLINE = 6
 
 /**
  * Up to 32 colours as a picture of 32 by 1, one per pixel. Repainting that changes the colour of a whole shape.
@@ -79,8 +82,9 @@ private class Palette(private val engine: Engine, loader: MaterialLoader, colors
 
     fun u(number: Int) = (number + 0.5f) / width
 
-    fun paint(colors: List<Int>, dim: Float) {
-        val wanted = colors.map { if (dim == 0f) it else it.mixedWith(DIMMED, dim) }
+    fun paint(colors: List<Int>, dim: Float) = paint(colors.map { dimmed(it, dim) })
+
+    fun paint(wanted: List<Int>) {
         if (wanted == painted) return
         painted = wanted
         val pixels = ByteBuffer.allocateDirect(width * 4)
@@ -168,13 +172,24 @@ internal data class Place(val at: Point3, val turned: Float = 0f)
 
 @Composable
 internal fun SceneScope.Painted(shapes: Shapes, dim: () -> Float, place: () -> Place) {
-    if (!shapes.solid.isEmpty) PaintedMesh(shapes.solid, isGlass = false, dim, place)
-    if (!shapes.glass.isEmpty) PaintedMesh(shapes.glass, isGlass = true, dim, place)
+    if (!shapes.solid.isEmpty) PaintedMesh(shapes.solid, SOLID, dim, place)
+    if (!shapes.glass.isEmpty) PaintedMesh(shapes.glass, GLASS, dim, place)
 }
 
+/** Lit edges, from [strength] 0, which is invisible, to 1. Anything solid in front still covers them. */
 @Composable
-private fun SceneScope.PaintedMesh(mesh: ColorMesh, isGlass: Boolean, dim: () -> Float, place: () -> Place) {
-    val palette = remember(mesh) { Palette(engine, materialLoader, mesh.colors, isGlass).apply { paint(mesh.colors, dim()) } }
+internal fun SceneScope.Outline(mesh: ColorMesh, strength: () -> Float, place: () -> Place) =
+    PaintedMesh(mesh, OUTLINE, strength, place) { color, amount -> color.withAlpha(amount) }
+
+private fun Int.withAlpha(alpha: Float) = rgb(this, alpha.coerceIn(0f, 1f))
+
+@Composable
+private fun SceneScope.PaintedMesh(
+    mesh: ColorMesh, priority: Int, amount: () -> Float, place: () -> Place, colorAt: (color: Int, amount: Float) -> Int = ::dimmed,
+) {
+    val palette = remember(mesh) {
+        Palette(engine, materialLoader, mesh.colors, isGlass = priority >= GLASS).apply { paint(mesh.colors.map { colorAt(it, amount()) }) }
+    }
     val buffers = remember(mesh) {
         val corners = mesh.positions.map { it.inEngine() }
         Buffers(
@@ -192,12 +207,12 @@ private fun SceneScope.PaintedMesh(mesh: ColorMesh, isGlass: Boolean, dim: () ->
     }
     MeshNode(
         PrimitiveType.TRIANGLES, buffers.vertices, buffers.indices, buffers.box, palette.material,
-        apply = { setUp(if (isGlass) GLASS else SOLID); moveTo(place()); holder[0] = this },
+        apply = { setUp(priority); moveTo(place()); holder[0] = this },
     )
     val places = following(place)
-    val dims = following(dim)
+    val amounts = following(amount)
     LaunchedEffect(mesh) { places.collect { holder[0]?.moveTo(it) } }
-    LaunchedEffect(mesh) { dims.collect { palette.paint(mesh.colors, it) } }
+    LaunchedEffect(mesh) { amounts.collect { now -> palette.paint(mesh.colors.map { colorAt(it, now) }) } }
 }
 
 private fun MeshNode.setUp(priority: Int) {

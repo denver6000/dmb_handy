@@ -50,6 +50,8 @@ I'm building this to learn the ins and outs, not only to get a finished app.
   `FindIt.kt` come from SimplyPrint's guide of June 2026 and haven't been compared with real printers.
 - SceneView mixes see-through colours as real light, so a faint glow looks much weaker than in a design. Paint the
   mixed colour instead, like `LampLight` does.
+- Up close, the 3D edges of the printer light up in yellow and those of the AMS in blue, each with a line in the same
+  colour to its panel (`Outlines.kt`). They replace the dots of the design boards. Nearer objects cover them.
 - Pause, Stop and Light are drawn but switched off, as they don't send anything yet.
 - The print is one mesh with its layers stored from the bottom up. Showing fewer layers means drawing only the
   first part of it. The debug build has a second icon, "Handy 3D test", which never contacts a printer.

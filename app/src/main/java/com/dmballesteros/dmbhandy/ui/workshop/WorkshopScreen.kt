@@ -319,6 +319,8 @@ internal fun Workshop(
             },
             // After saving, the new printer keeps the light while the camera steps back.
             spotOf = ::spotOf, focusId = if (focusId == NEW_PRINTER && addedId != null) addedId else focusId, zoom = { zoom.value },
+            // Only together with the panels, so not while adding a printer or when the video is large
+            outline = { if (isSmall || nowFocus?.links.isNullOrEmpty()) 0f else ease(zoom.value) },
             camera = {
                 val target = nowFocus
                 if (isSmall && target != null) smallCamera(smallWidth, smallHeight, Look(turn, yaw, pitch, 1f, 0f), target) else camera()
@@ -512,11 +514,10 @@ private fun Glow(
         )
         drawCircle(hot, radius, Offset(x, y))
     }
-    if (near > 0) for ((from, to) in focus?.links.orEmpty()) {
+    if (near > 0) for ((from, to, color) in focus?.links.orEmpty()) {
         val a = view.project(from) ?: continue
         val b = view.project(to) ?: continue
-        drawLine(AMBER_INK.copy(alpha = 0.8f * near), Offset(a.first, a.second), Offset(b.first, b.second), 1.6f * view.scale)
-        drawCircle(AMBER_INK.copy(alpha = near), 3.2f * view.scale, Offset(a.first, a.second))
+        drawLine(Color(color).copy(alpha = near), Offset(a.first, a.second), Offset(b.first, b.second), 1.6f * view.scale)
     }
 }
 

@@ -69,6 +69,9 @@ data class Panel(val topLeft: Point3, val across: Point3, val height: Float) {
 /** Where to stand: [x] and [z] from the printer to what we look at, from [distance], with that at height [cy]. */
 internal data class NearView(val x: Float, val z: Float, val distance: Float, val cy: Float)
 
+/** A line from the edge of a printer or AMS to its panel. */
+internal data class Link(val from: Point3, val to: Point3, val color: Int)
+
 /** Everything about looking at one printer from close by. */
 internal class Focus(
     val spot: Point3,
@@ -79,8 +82,8 @@ internal class Focus(
     val smallView: NearView,
     val print: Panel,
     val ams: Panel?,
-    /** Lines from the printer to its panels. */
-    val links: List<Pair<Point3, Point3>>,
+    /** Lines to the panels, from the lit edges of what each one is about. */
+    val links: List<Link>,
 )
 
 internal const val PRINT_PANEL_HEIGHT = 350f
@@ -103,8 +106,8 @@ internal fun focusOn(spot: Point3, hasAms: Boolean, isLite: Boolean): Focus {
             print = panel(x + 14.4f, y + 21, z + 60, PRINT_PANEL_HEIGHT, true, 0.1f),
             ams = panel(x + 15.6f, y + 21, z + 60, LITE_PANEL_HEIGHT, false, 0.1f),
             links = listOf(
-                Point3(x - 4, y - 3, z + 43.5f) to Point3(x - 4, y + 20, z + 60),
-                Point3(x + LITE_X, y + 6, z + 33) to Point3(x + LITE_X, y + 21, z + 60),
+                Link(Point3(x - 4, y - 3, z + 43.5f), Point3(x - 4, y + 20, z + 60), PRINTER_OUTLINE),
+                Link(Point3(x + LITE_X - 5.4f, y + 7, z + 33), Point3(x + LITE_X - 5.4f, y + 21, z + 60), AMS_OUTLINE),
             ),
         )
     }
@@ -117,8 +120,8 @@ internal fun focusOn(spot: Point3, hasAms: Boolean, isLite: Boolean): Focus {
         print = panel(edge, front, z + 1, PRINT_PANEL_HEIGHT, side < 0, 0.22f),
         ams = if (hasAms) panel(edge, front, z + 47.5f, AMS_PANEL_HEIGHT, side < 0, 0.22f) else null,
         links = listOfNotNull(
-            Point3(x + side * 19.5f, y + 19.5f, z + 24) to Point3(edge, front, z + 24),
-            (Point3(x + side * 18.4f, y + 14, z + 56) to Point3(edge, front, z + 56)).takeIf { hasAms },
+            Link(Point3(x + side * 19.5f, y + 19.5f, z + 24), Point3(edge, front, z + 24), PRINTER_OUTLINE),
+            Link(Point3(x + side * 18.4f, y + 14, z + AMS_BOTTOM + 9), Point3(edge, front, z + AMS_BOTTOM + 9), AMS_OUTLINE).takeIf { hasAms },
         ),
     )
 }

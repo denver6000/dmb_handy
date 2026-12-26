@@ -111,8 +111,7 @@ internal class ColorMesh {
     }
 
     /** A thin square tube along a line. */
-    fun tube(line: List<Point3>, width: Float, color: Int) {
-        val dark = color.mixedWith(rgb(0), 0.18f)
+    fun tube(line: List<Point3>, width: Float, color: Int, dark: Int = color.mixedWith(rgb(0), 0.18f)) {
         val r = width / 2
         for ((a, b) in line.zipWithNext()) {
             val along = (b - a).toLength1()

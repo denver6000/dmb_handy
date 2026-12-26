@@ -170,6 +170,24 @@ internal fun spoolPlaces(isLite: Boolean): List<Point3> = if (isLite) {
 
 private const val SPOOL_WIDTH = 6.6f
 
+/** From the middle of a spool to its outer side. */
+internal const val SPOOL_RIM = SPOOL_WIDTH / 2 + 0.3f
+
+internal const val AMS_BOTTOM = 46.6f
+
+/** The closed AMS's lid seen from its side, from front to back, as y and z. */
+internal fun amsLid(): List<Pair<Float, Float>> =
+    listOf(14f to 9f, 13.6f to 13f, 11.6f to 17f, 8f to 20f, 3f to 21.6f, -6f to 22f, -11f to 20.6f, -14f to 17f, -14f to 9f)
+        .map { (y, up) -> y to AMS_BOTTOM + up }
+
+/** The arm of an AMS lite seen from its side, as y and z: a bar with round ends. */
+internal fun liteArm(): List<Pair<Float, Float>> {
+    val tilt = atan2(12f, -22f)
+    val half = PI.toFloat() / 2
+    return List(11) { i -> (tilt + half + i * PI.toFloat() / 10).let { 13 + 5 * cos(it) to 11.5f + 5 * sin(it) } } +
+        List(11) { i -> (tilt - half + i * PI.toFloat() / 10).let { -9 + 5 * cos(it) to 23.5f + 5 * sin(it) } }
+}
+
 /** A spool with its middle at [at], without the spokes, which turn. */
 private fun ColorMesh.spool(at: Point3, filament: Int?) {
     val (x, y, z) = at
@@ -204,7 +222,7 @@ internal fun spokeShapes() = Shapes().apply {
 
 /** The closed AMS on top of a printer: four spools side by side under a smoky lid. */
 internal fun amsBoxShapes(ams: AmsLook) = Shapes().apply {
-    val z = 46.6f
+    val z = AMS_BOTTOM
     val a = -18.4f
     val b = 18.4f
     solid.front(a, b, -14f, z, z + 18, rgb(0x1D2226))
@@ -217,8 +235,7 @@ internal fun amsBoxShapes(ams: AmsLook) = Shapes().apply {
         val c = -13.2f + i * 8.8f
         solid.front(c - 2.4f, c + 2.4f, 14.1f, z + 3.4f, z + 5.2f, if (ams.active == i) AMBER else FRAME)
     }
-    val lid = listOf(14f to 9f, 13.6f to 13f, 11.6f to 17f, 8f to 20f, 3f to 21.6f, -6f to 22f, -11f to 20.6f, -14f to 17f, -14f to 9f)
-        .map { (y, up) -> y to z + up }
+    val lid = amsLid()
     for (x in listOf(a, b)) glass.shape(rgb(0x96AAB8, 0.2f), lid.map { (y, up) -> Point3(x, y, up) })
     listOf(0.07f, 0.1f, 0.16f, 0.2f, 0.16f, 0.12f).forEachIndexed { i, alpha ->
         val (y0, z0) = lid[i]
@@ -247,11 +264,8 @@ internal fun amsLiteShapes(ams: AmsLook) = Shapes().apply {
     solid.box(x - 2, x + 2, -13f, 14f, 0f, 1.6f, rgb(0x333C43), rgb(0x262D33), FRAME)
     solid.shape(rgb(0x39424A), Point3(x - 3.4f, -9f, 1f), Point3(x + 3.4f, -9f, 1f), Point3(x + 1.8f, -1f, 19f), Point3(x - 1.8f, -1f, 19f))
 
-    // The arm: a bar with round ends, seen from its side, given some width
-    val tilt = atan2(12f, -22f)
-    val half = PI.toFloat() / 2
-    val outline = List(11) { i -> (tilt + half + i * PI.toFloat() / 10).let { 13 + 5 * cos(it) to 11.5f + 5 * sin(it) } } +
-        List(11) { i -> (tilt - half + i * PI.toFloat() / 10).let { -9 + 5 * cos(it) to 23.5f + 5 * sin(it) } }
+    // The arm, given some width
+    val outline = liteArm()
     outline.forEachIndexed { i, (y0, z0) ->
         val (y1, z1) = outline[(i + 1) % outline.size]
         val light = 0.62f + 0.38f * max(0f, (y0 - y1) / hypot(z1 - z0, y0 - y1).coerceAtLeast(1e-4f))
