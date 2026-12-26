@@ -1,5 +1,9 @@
 package com.dmballesteros.dmbhandy.di
 
+import com.dmballesteros.dmbhandy.data.mqtt.MqttClient
+import com.dmballesteros.dmbhandy.data.mqtt.PrinterTlsConnector
+import com.dmballesteros.dmbhandy.data.mqtt.SocketConnector
+import com.dmballesteros.dmbhandy.data.mqtt.SocketMqttClient
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
 import com.dmballesteros.dmbhandy.data.profile.RoomPrinterProfileRepository
 import com.dmballesteros.dmbhandy.data.security.AesGcmEncrypter
@@ -21,4 +25,11 @@ interface BindingsModule {
     @Binds
     @Singleton
     fun bindEncrypter(impl: AesGcmEncrypter): Encrypter
+
+    @Binds
+    @Singleton
+    fun bindMqttClient(impl: SocketMqttClient): MqttClient
+
+    @Binds
+    fun bindSocketConnector(impl: PrinterTlsConnector): SocketConnector
 }

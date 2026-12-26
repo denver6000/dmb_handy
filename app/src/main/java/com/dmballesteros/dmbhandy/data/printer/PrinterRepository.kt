@@ -1,0 +1,80 @@
+package com.dmballesteros.dmbhandy.data.printer
+
+import com.dmballesteros.dmbhandy.data.mqtt.Connect
+import com.dmballesteros.dmbhandy.data.mqtt.IncomingPacket
+import com.dmballesteros.dmbhandy.data.mqtt.MqttFailure
+import com.dmballesteros.dmbhandy.data.mqtt.MqttTarget
+import com.dmballesteros.dmbhandy.data.mqtt.PacketCodec
+import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry
+import com.dmballesteros.dmbhandy.data.profile.AccessCodeResult
+import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.runningReduce
+import javax.inject.Inject
+
+/** A reason we can't even try to connect. */
+sealed class CannotConnect : Exception() {
+    class NotSaved : CannotConnect()
+    class NeedsAccessCode : CannotConnect()
+}
+
+/** Turns a saved printer into its live status. */
+class PrinterRepository @Inject constructor(
+    private val profiles: PrinterProfileRepository,
+    private val connect: Connect,
+    private val pushAllLimiter: PushAllLimiter,
+) {
+    /**
+     * Collecting this connects to the printer, and stopping disconnects. The first value comes right
+     * after login and is empty. After that, each value is everything the printer has told us so far.
+     *
+     * [onTrace] receives every packet for display. It can be called from any thread.
+     *
+     * @throws CannotConnect when the profile can't be used
+     * @throws MqttFailure when connecting fails or the connection is lost
+     */
+    fun status(profileId: Long, onTrace: (TraceEntry) -> Unit = {}): Flow<PrinterStatus> = flow {
+        val target = targetFor(profileId)
+        onTrace.note("Connecting to ${target.host}:${target.port}")
+
+        emitAll(
+            connect(target, outgoing = requests(target.serial, onTrace), onTrace)
+                .mapNotNull { packet -> statusIn(packet) }
+                .runningReduce { known, update -> known.mergedWith(update) },
+        )
+    }.conflate() // Each value is complete, so a slow screen can skip to the newest one.
+
+    private suspend fun targetFor(profileId: Long): MqttTarget {
+        val profile = profiles.get(profileId) ?: throw CannotConnect.NotSaved()
+        val accessCode = when (val result = profiles.accessCode(profileId)) {
+            is AccessCodeResult.Available -> result.code
+            AccessCodeResult.MustReenter -> throw CannotConnect.NeedsAccessCode()
+        }
+        return MqttTarget(profile.host, P1sProtocol.MQTT_PORT, profile.serial, P1sProtocol.USERNAME, accessCode)
+    }
+
+    /** What we send: subscribe, then ask for the full status now or as soon as the limit allows. */
+    private fun requests(serial: String, onTrace: (TraceEntry) -> Unit): Flow<ByteArray> = flow {
+        emit(PacketCodec.subscribe(P1sProtocol.reportTopic(serial)))
+        while (!pushAllLimiter.tryAcquire(serial)) {
+            val wait = pushAllLimiter.millisUntilAllowed(serial)
+            onTrace.note("Asked for the full status less than 5 minutes ago. Asking again in ${wait / 1000} s")
+            delay(wait)
+        }
+        emit(PacketCodec.publish(P1sProtocol.requestTopic(serial), P1sProtocol.PUSH_ALL.toByteArray()))
+    }
+}
+
+/** What a packet tells us about the printer, or null if nothing. */
+private fun statusIn(packet: IncomingPacket): PrinterStatus? = when (packet) {
+    is IncomingPacket.ConnAck -> PrinterStatus() // logged in, but nothing known yet
+    is IncomingPacket.Publish -> parseStatus(packet.payload)
+    else -> null
+}
+
+private fun ((TraceEntry) -> Unit).note(text: String) = this(TraceEntry(TraceEntry.Direction.Local, text))

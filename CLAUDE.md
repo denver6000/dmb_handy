@@ -55,6 +55,12 @@ MQTT has been tested; camera and FTPS have not.
 - The certificate has the serial only in the subject CN, so the name check has to be done by hand.
   Python 3.13+ also needs `VERIFY_X509_STRICT` cleared for this CA.
 
+### Observed from the Android app (2026-12-26)
+
+- Android accepts the `BBL CA` certificate without special settings; only the CN check is done by hand.
+- Status works with the names `nozzle_temper`, `bed_temper`, `mc_percent` and `mc_remaining_time`. That the
+  last one is in minutes still comes from community docs.
+
 Protocol reference: https://github.com/Doridian/OpenBambuAPI
 
 ## Safety

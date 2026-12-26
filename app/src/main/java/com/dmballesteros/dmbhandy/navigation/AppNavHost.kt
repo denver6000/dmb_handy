@@ -24,7 +24,7 @@ fun AppNavHost() {
             EditPrinterScreen(onDone = navController::popBackStack)
         }
         composable<PrinterRoute> {
-            PrinterScreen()
+            PrinterScreen(onBack = navController::popBackStack)
         }
     }
 }
