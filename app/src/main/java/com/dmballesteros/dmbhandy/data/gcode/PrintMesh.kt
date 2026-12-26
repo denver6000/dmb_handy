@@ -1,32 +1,40 @@
 package com.dmballesteros.dmbhandy.data.gcode
 
 import kotlin.math.hypot
-import kotlin.math.sqrt
+import kotlin.math.roundToInt
 
-// Walls that turn less than about 40 degrees look like one curved surface.
-private const val SMOOTH_TURN = 0.77f
+/** Walls get one of these lights, from 0 to [LIGHT_STEPS], by how much they face the light at the front left. */
+const val LIGHT_STEPS = 12
+private const val TO_LIGHT_X = -0.55f
+private const val TO_LIGHT_Y = -0.83f
 
-// Printed plastic is rounded at the edge of each layer. Leaning the light a little shows that.
-// Any more gives ring patterns on a small screen, where layers are thinner than a pixel.
-private const val LAYER_ROUNDING = 0.1f
+/** Every other layer is a little darker, which shows that the print is made of layers. */
+const val DARK_LAYER = LIGHT_STEPS + 1
+
+/** The tone of everything that faces up. */
+const val TOP_TONE = 2 * (LIGHT_STEPS + 1)
+
+/** How many outlines there are, from bottom to top, of the part that still has to be printed. */
+private const val GUIDES = 12
 
 /**
  * A print as triangles, which is all a graphics chip can draw.
  *
- * Every three [indices] make one triangle, and each index points to a corner in [positions] and [normals].
- * A normal is the direction a surface faces, which decides how much light it gets. Both hold x, y and z for
- * each corner, in mm, with the middle of the print's base at 0,0,0. Following SceneView, y points up here,
- * while z points up in G-code.
+ * Every three [indices] make one triangle, and each index points to a corner in [positions], which holds x, y and
+ * z for each corner, in mm, with the middle of the print's base at 0,0,0. Following SceneView, y points up here,
+ * while z points up in G-code. [tones] says how light each corner is, up to [TOP_TONE].
  */
 class PrintMesh(
     val positions: FloatArray,
-    val normals: FloatArray,
+    val tones: ByteArray,
     val indices: IntArray,
     /**
      * How many of the [indices] are used up to and including each layer. The layers are stored from the bottom
      * up, so drawing only the first part of the mesh shows a half finished print, without building a new one.
      */
     private val layerEnds: IntArray,
+    /** Where the upper side of the last layer up to each layer starts, in the [indices]. */
+    private val topStarts: IntArray,
     /** Height of the upper side of each layer. */
     private val layerTops: FloatArray,
     val width: Float,
@@ -34,7 +42,17 @@ class PrintMesh(
     val depth: Float,
     /** The longest outline of each layer, which the nozzle follows. Each is x, z, x, z and so on. */
     private val nozzlePaths: List<FloatArray>,
+    /** Pairs of corners that make thin lines: the outlines of a few layers, from the bottom up. */
+    val guides: IntArray,
+    /** How many of the [guides] to skip once a layer is printed. */
+    private val guideStarts: IntArray,
 ) {
+    /** The part of the [indices] with the newest upper side, which catches the most light. */
+    fun topRange(layers: Int): IntRange = if (layers <= 0) IntRange.EMPTY else (layers - 1).coerceAtMost(layerEnds.lastIndex).let { topStarts[it] until layerEnds[it] }
+
+    /** The first of the [guides] that is above the first [layers] layers. */
+    fun firstGuide(layers: Int): Int = if (layers <= 0) 0 else guideStarts[(layers - 1).coerceAtMost(guideStarts.lastIndex)]
+
     /** How many indices to draw to show the first [layers] layers. */
     fun indexCount(layers: Int): Int = if (layers <= 0) 0 else layerEnds.getOrElse(layers - 1) { indices.size }
 
@@ -70,21 +88,23 @@ fun buildPrintMesh(shape: PrintShape, maxPoints: Int = 60_000): PrintMesh? {
     val maxX = loops.maxOf { it.highest(0) }
     val minY = loops.minOf { it.lowest(1) }
     val maxY = loops.maxOf { it.highest(1) }
-    val builder = MeshBuilder((minX + maxX) / 2, (minY + maxY) / 2)
     val points = loops.sumOf { it.size / 2 }
     val drawnCount = (shape.layers.size.toLong() * maxPoints / points).toInt().coerceIn(1, shape.layers.size)
     val drawn = shape.thinnedTo(drawnCount).layers
-    val drawnEnds = drawn.map(builder::add)
+    val builder = MeshBuilder((minX + maxX) / 2, (minY + maxY) / 2, guideStep = (drawn.size / GUIDES).coerceAtLeast(1))
+    val drawnEnds = drawn.mapIndexed(builder::add)
     // The printer counts its own layers, so for each of those, how many drawn ones are finished by then
     val layerEnds = IntArray(shape.layers.size) { index ->
         val finished = drawn.indexOfLast { it.top <= shape.layers[index].top + 1e-4f }
         if (finished < 0) 0 else drawnEnds[finished]
     }
+    val topStarts = IntArray(layerEnds.size) { index -> builder.topStartOf(layerEnds[index]) }
     val nozzlePaths = shape.layers.map { layer ->
         layer.outlines.maxByOrNull { it.loopLength() }?.let(builder::toScene) ?: FloatArray(0)
     }
     val layerTops = FloatArray(shape.layers.size) { shape.layers[it].top }
-    return builder.build(layerEnds, layerTops, maxX - minX, layerTops.max(), maxY - minY, nozzlePaths)
+    val guideStarts = IntArray(layerTops.size) { builder.guidesUpTo(layerTops[it]) }
+    return builder.build(layerEnds, topStarts, layerTops, guideStarts, maxX - minX, layerTops.max(), maxY - minY, nozzlePaths)
 }
 
 private fun FloatArray.lineLength(i: Int): Float {
@@ -97,73 +117,69 @@ private fun FloatArray.loopLength() = (indices step 2).sumOf { lineLength(it).to
 private fun FloatArray.lowest(axis: Int) = (axis until size step 2).minOf { this[it] }
 private fun FloatArray.highest(axis: Int) = (axis until size step 2).maxOf { this[it] }
 
-private class MeshBuilder(private val middleX: Float, private val middleY: Float) {
+private class MeshBuilder(private val middleX: Float, private val middleY: Float, private val guideStep: Int) {
     private val positions = FloatList()
-    private val normals = FloatList()
+    private var tones = ByteArray(1024)
     private var indices = IntArray(1024)
     private var indexCount = 0
 
+    private val tops = mutableMapOf<Int, Int>() // from the end of a layer to the start of its upper side
+    private val guides = mutableListOf<Int>()
+    private val guideEnds = mutableListOf<Pair<Float, Int>>() // the height of a layer and how many guides there are by then
+
     /** Returns how many indices there are after this layer. */
-    fun add(layer: PrintLayer): Int {
-        for (loop in layer.outlines) addWall(layer, loop)
+    fun add(number: Int, layer: PrintLayer): Int {
+        val isGuide = number % guideStep == guideStep - 1
+        for (loop in layer.outlines) addWall(layer, loop, if (number % 2 == 0) DARK_LAYER else 0, isGuide)
+        if (isGuide) guideEnds += layer.top to guides.size
+        val start = indexCount
         addTop(layer)
+        tops[indexCount] = start
         return indexCount
     }
+
+    fun topStartOf(end: Int) = tops[end] ?: end
+    fun guidesUpTo(height: Float) = guideEnds.lastOrNull { it.first <= height + 1e-4f }?.second ?: 0
 
     fun toScene(loop: FloatArray) = FloatArray(loop.size) { if (it % 2 == 0) loop[it] - middleX else middleY - loop[it] }
 
     fun build(
         layerEnds: IntArray,
+        topStarts: IntArray,
         layerTops: FloatArray,
+        guideStarts: IntArray,
         width: Float,
         height: Float,
         depth: Float,
         nozzlePaths: List<FloatArray>,
     ) = PrintMesh(
-        positions.toArray(), normals.toArray(), indices.copyOf(indexCount), layerEnds, layerTops,
-        width, height, depth, nozzlePaths,
+        positions.toArray(), tones.copyOf(positions.size / 3), indices.copyOf(indexCount), layerEnds, topStarts, layerTops,
+        width, height, depth, nozzlePaths, guides.toIntArray(), guideStarts,
     )
 
     /** One upright rectangle for each line of the outline. */
-    private fun addWall(layer: PrintLayer, loop: FloatArray) {
+    private fun addWall(layer: PrintLayer, loop: FloatArray, layerTone: Int, isGuide: Boolean) {
         val count = loop.size / 2
-        fun x(i: Int) = loop[i % count * 2]
-        fun y(i: Int) = loop[i % count * 2 + 1]
-
         // The slicer goes round holes and outsides in either direction, so look which side is solid.
         val side = if (isSolidOnLeft(layer, loop)) 1f else -1f
-        val facingX = FloatArray(count)
-        val facingY = FloatArray(count)
         for (i in 0 until count) {
-            val length = hypot(x(i + 1) - x(i), y(i + 1) - y(i)).coerceAtLeast(1e-6f)
-            facingX[i] = side * (y(i + 1) - y(i)) / length
-            facingY[i] = -side * (x(i + 1) - x(i)) / length
-        }
-
-        fun addEdge(i: Int, corner: Int, neighbour: Int) {
-            var nx = facingX[i]
-            var ny = facingY[i]
-            if (nx * facingX[neighbour] + ny * facingY[neighbour] > SMOOTH_TURN) {
-                nx += facingX[neighbour]
-                ny += facingY[neighbour]
-                val length = hypot(nx, ny)
-                nx /= length
-                ny /= length
-            }
-            addCorner(x(corner), y(corner), layer.top - layer.height, nx, ny, -LAYER_ROUNDING)
-            addCorner(x(corner), y(corner), layer.top, nx, ny, LAYER_ROUNDING)
-        }
-        for (i in 0 until count) {
+            val x0 = loop[i * 2]
+            val y0 = loop[i * 2 + 1]
+            val x1 = loop[(i + 1) % count * 2]
+            val y1 = loop[(i + 1) % count * 2 + 1]
+            val length = hypot(x1 - x0, y1 - y0).coerceAtLeast(1e-6f)
+            val light = side * ((y1 - y0) * TO_LIGHT_X - (x1 - x0) * TO_LIGHT_Y) / length
+            val tone = layerTone + (LIGHT_STEPS * light.coerceIn(0f, 1f)).roundToInt()
             val first = positions.size / 3
-            addEdge(i, i, (i + count - 1) % count)
-            addEdge(i, i + 1, (i + 1) % count)
-            // Triangles are only drawn when their corners go anticlockwise, seen from outside.
-            if (side > 0) {
-                addTriangle(first, first + 2, first + 3)
-                addTriangle(first, first + 3, first + 1)
-            } else {
-                addTriangle(first, first + 3, first + 2)
-                addTriangle(first, first + 1, first + 3)
+            for ((x, y) in listOf(x0 to y0, x1 to y1)) {
+                addCorner(x, y, layer.top - layer.height, tone)
+                addCorner(x, y, layer.top, tone)
+            }
+            addTriangle(first, first + 2, first + 3)
+            addTriangle(first, first + 3, first + 1)
+            if (isGuide) {
+                guides += first + 1
+                guides += first + 3
             }
         }
     }
@@ -201,18 +217,18 @@ private class MeshBuilder(private val middleX: Float, private val middleY: Float
     private fun addStrip(sides: Pair<Edge, Edge>, low: Float, high: Float, top: Float) {
         val first = positions.size / 3
         for (y in listOf(low, high)) {
-            addCorner(sides.first.xAt(y), y, top, 0f, 0f, 1f)
-            addCorner(sides.second.xAt(y), y, top, 0f, 0f, 1f)
+            addCorner(sides.first.xAt(y), y, top, TOP_TONE)
+            addCorner(sides.second.xAt(y), y, top, TOP_TONE)
         }
         addTriangle(first, first + 1, first + 3)
         addTriangle(first, first + 3, first + 2)
     }
 
-    private fun addCorner(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float) {
+    private fun addCorner(x: Float, y: Float, z: Float, tone: Int) {
+        if (positions.size / 3 == tones.size) tones = tones.copyOf(tones.size * 2)
+        tones[positions.size / 3] = tone.toByte()
         // From z up to y up. Turning the other axis around keeps the print from being mirrored.
         positions.add(x - middleX, z, middleY - y)
-        val length = sqrt(nx * nx + ny * ny + nz * nz)
-        normals.add(nx / length, nz / length, -ny / length)
     }
 
     private fun addTriangle(a: Int, b: Int, c: Int) {

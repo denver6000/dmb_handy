@@ -42,6 +42,12 @@ I'm building this to learn the ins and outs, not only to get a finished app.
   the file, fall back to the printer's percentage and no form.
 - Draw the Workshop with SceneView, which uses Google's Filament engine, in `ui/workshop/`. SceneView 4.82.1 needs
   Kotlin 2.4, so `build.gradle.kts` overrides the older Kotlin that the Android plugin brings.
+- The Workshop is the home screen, and follows the approved design boards closely: shapes, camera and colours in
+  `ui/workshop/` are ported from them. The scene has no lights. Every shape has flat colours that already include the
+  shading. Ask before changing the look. The add-printer screen has no approved design yet.
+- SceneView mixes see-through colours as real light, so a faint glow looks much weaker than in a design. Paint the
+  mixed colour instead, like `LampLight` does.
+- Pause, Stop and Light are drawn but switched off, as they don't send anything yet.
 - The print is one mesh with its layers stored from the bottom up. Showing fewer layers means drawing only the
   first part of it. The debug build has a second icon, "Handy 3D test", which never contacts a printer.
 
@@ -49,7 +55,7 @@ I'm building this to learn the ins and outs, not only to get a finished app.
 
 All three are served by the printer over TLS. The login is user `bblp` plus the LAN access code, sent
 once per connection. Ports and certificates were checked on the real printer. All
-three logins have been tested: MQTT and camera from the app, FTPS only from a computer.
+three logins have been tested from the app.
 
 | Port | Protocol | Used for |
 |---|---|---|
@@ -95,6 +101,11 @@ three logins have been tested: MQTT and camera from the app, FTPS only from a co
   `total_layer_num`. Extrusion is relative (`M83`): a move with a positive `E` prints.
 - Each file connection continued the first connection's TLS session. Whether the printer requires that is
   unknown, and it matters because Android makes it hard to do.
+
+### Observed over FTPS from the Android app (2026-12-26, during a print)
+
+- Downloading the running print's G-code works from the phone, and the 3D form is built from it. The printing went on.
+- The printer's percentage and the share of filament differ: 26% against 16% around layer 21 of 194.
 
 ### G-code from Bambu Studio (a Benchy sliced on a computer, 2026-12-26)
 

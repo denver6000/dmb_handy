@@ -11,7 +11,6 @@ import com.dmballesteros.dmbhandy.data.printer.BambuProtocol
 import com.dmballesteros.dmbhandy.data.printer.PushAllLimiter
 import com.dmballesteros.dmbhandy.data.profile.AccessCodeResult
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
-import com.dmballesteros.dmbhandy.navigation.PrinterRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +34,7 @@ class BareMqttViewModel @Inject constructor(
     private val connector: SocketConnector,
     private val pushAllLimiter: PushAllLimiter,
 ) : ViewModel() {
-    private val profileId: Long = checkNotNull(savedStateHandle[PrinterRoute::profileId.name])
+    private val profileId: Long = checkNotNull(savedStateHandle["profileId"])
 
     private val _state = MutableStateFlow(PrinterUiState())
     val state = _state.asStateFlow()

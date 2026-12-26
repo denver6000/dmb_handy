@@ -45,14 +45,17 @@ data class AmsUnit(
     val id: Int,
     /** A level, not a percentage: 5 is driest, 1 is most humid. */
     val humidity: Int? = null,
-    /** The air inside, in Â°C. */
+    /** The air inside, in °C. */
     @SerialName("temp") val temperature: Double? = null,
     @SerialName("tray") val slots: List<@Serializable(with = AmsSlotSerializer::class) AmsSlot>? = null,
+    /** Its last digit is the kind of AMS, in hexadecimal. From Bambu Studio's source. */
+    val info: String? = null,
 ) {
     fun mergedWith(update: AmsUnit) = AmsUnit(
         id = id,
         humidity = update.humidity ?: humidity,
         temperature = update.temperature ?: temperature,
+        info = update.info ?: info,
         slots = if (update.slots == null) slots else slots.orEmpty().mergedById(update.slots, AmsSlot::id, AmsSlot::mergedWith),
     )
 }

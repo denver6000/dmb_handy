@@ -1,26 +1,10 @@
 package com.dmballesteros.dmbhandy.ui.printer
 
-import com.dmballesteros.dmbhandy.data.printer.AmsUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AmsTextTest {
-    @Test
-    fun `5 is the driest humidity level`() {
-        assertEquals("Very dry (A)", humidityText(5))
-        assertEquals("Wet (E), check the desiccant", humidityText(1))
-        for (level in listOf(null, 0, 6)) assertNull(humidityText(level))
-    }
-
-    @Test
-    fun `units are numbered only when there are several`() {
-        val one = AmsUnit(0)
-        val single = AmsUnit(128)
-        assertEquals("AMS", unitName(one, listOf(one)))
-        assertEquals("AMS 2", unitName(single, listOf(one, single)))
-    }
-
     @Test
     fun `colours move from RRGGBBAA to AARRGGBB`() {
         assertEquals(0xFF6F5034.toInt(), argbOf("6F5034FF"))

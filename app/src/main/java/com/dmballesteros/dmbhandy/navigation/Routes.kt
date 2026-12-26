@@ -9,7 +9,4 @@ data object HomeRoute
 @Serializable
 data class EditPrinterRoute(val profileId: Long = NEW_PROFILE)
 
-@Serializable
-data class PrinterRoute(val profileId: Long)
-
 const val NEW_PROFILE = 0L

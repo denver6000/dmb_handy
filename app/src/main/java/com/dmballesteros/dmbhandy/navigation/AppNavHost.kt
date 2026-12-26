@@ -5,8 +5,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.dmballesteros.dmbhandy.ui.edit.EditPrinterScreen
-import com.dmballesteros.dmbhandy.ui.home.HomeScreen
-import com.dmballesteros.dmbhandy.ui.printer.PrinterScreen
+import com.dmballesteros.dmbhandy.ui.workshop.WorkshopScreen
 
 @Composable
 fun AppNavHost() {
@@ -14,17 +13,11 @@ fun AppNavHost() {
 
     NavHost(navController, startDestination = HomeRoute) {
         composable<HomeRoute> {
-            HomeScreen(
-                onAddPrinter = { navController.navigate(EditPrinterRoute()) },
-                onEditPrinter = { id -> navController.navigate(EditPrinterRoute(id)) },
-                onOpenPrinter = { id -> navController.navigate(PrinterRoute(id)) },
-            )
+            // TODO: edit and delete a printer from here
+            WorkshopScreen(onAddPrinter = { navController.navigate(EditPrinterRoute()) })
         }
         composable<EditPrinterRoute> {
             EditPrinterScreen(onDone = navController::popBackStack)
-        }
-        composable<PrinterRoute> {
-            PrinterScreen(onBack = navController::popBackStack)
         }
     }
 }

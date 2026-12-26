@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -14,8 +15,7 @@ class PrintMeshTest {
     private fun shape(vararg outlines: FloatArray, layers: Int = 1) =
         PrintShape((1..layers).map { PrintLayer(it * 2f, 2f, outlines.toList(), it.toDouble()) })
 
-    /** Corners and the direction of each triangle, worked out from the corners alone. */
-    private class Triangle(val normal: List<Float>, val area: Float, val cross: List<Float>, val middle: List<Float>)
+    private class Triangle(val tone: Int, val area: Float, val middle: List<Float>)
 
     private fun PrintMesh.triangles() = indices.toList().chunked(3).map { corners ->
         val (a, b, c) = corners.map { i -> List(3) { positions[i * 3 + it] } }
@@ -23,15 +23,14 @@ class PrintMeshTest {
         val v = List(3) { c[it] - a[it] }
         val cross = List(3) { u[(it + 1) % 3] * v[(it + 2) % 3] - u[(it + 2) % 3] * v[(it + 1) % 3] }
         Triangle(
-            normal = List(3) { axis -> corners.map { normals[it * 3 + axis] }.average().toFloat() },
+            tone = tones[corners[0]].toInt(),
             area = sqrt(cross.map { it * it }.sum()) / 2,
-            cross = cross,
             middle = List(3) { (a[it] + b[it] + c[it]) / 3 },
         )
     }
 
-    private fun PrintMesh.topArea() = triangles().filter { it.normal[1] > 0.99f }.map { it.area }.sum()
-    private fun PrintMesh.wallArea() = triangles().filter { it.normal[1] < 0.99f }.map { it.area }.sum()
+    private fun PrintMesh.topArea() = triangles().filter { it.tone == TOP_TONE }.map { it.area }.sum()
+    private fun PrintMesh.wallArea() = triangles().filter { it.tone != TOP_TONE }.map { it.area }.sum()
 
     @Test
     fun `a box gets four walls and a top`() {
@@ -49,22 +48,28 @@ class PrintMeshTest {
     }
 
     @Test
-    fun `every triangle can be seen from outside, whichever way the outline goes round`() {
+    fun `walls facing the front left are lightest, whichever way the outline goes round`() {
         val outside = box(0f, 0f, 20f, 20f)
         val hole = box(5f, 5f, 10f, 10f)
         for (outlines in listOf(arrayOf(outside, hole), arrayOf(outside.reversedLoop(), hole), arrayOf(outside, hole.reversedLoop()))) {
-            val mesh = buildPrintMesh(shape(*outlines))!!
-            for (triangle in mesh.triangles()) {
-                val facing = (0..2).map { triangle.normal[it] * triangle.cross[it] }.sum()
-                assertTrue("a triangle faces the wrong way", facing > 0)
-                // Walls of the outside look away from the middle, walls of the hole look at it
-                if (triangle.normal[1] < 0.99f) {
-                    val away = triangle.normal[0] * triangle.middle[0] + triangle.normal[2] * triangle.middle[2]
-                    val isOutside = maxOf(kotlin.math.abs(triangle.middle[0]), kotlin.math.abs(triangle.middle[2])) > 7f
-                    assertEquals(isOutside, away > 0)
-                }
-            }
+            val walls = buildPrintMesh(shape(*outlines))!!.triangles().filter { it.tone != TOP_TONE }
+            fun light(x: Float, z: Float) = walls.filter { abs(it.middle[0] - x) < 0.1f && abs(it.middle[2] - z) < 4f || abs(it.middle[2] - z) < 0.1f && abs(it.middle[0] - x) < 4f }
+                .map { it.tone % DARK_LAYER }.distinct().single()
+            // In the scene, the front is towards positive z. The walls of the hole look the other way.
+            assertEquals(listOf(10, 7, 0, 0), listOf(light(0f, 10f), light(-10f, 0f), light(10f, 0f), light(0f, -10f)))
+            assertEquals(listOf(0, 0, 7, 10), listOf(light(0f, 5f), light(-5f, 0f), light(5f, 0f), light(0f, -5f)))
         }
+    }
+
+    @Test
+    fun `the newest upper side and the outlines above it can be found`() {
+        val mesh = buildPrintMesh(shape(box(0f, 0f, 5f, 5f), layers = 4))!!
+        assertEquals(54..59, mesh.topRange(2))
+        assertTrue(mesh.topRange(0).isEmpty())
+        // Four lines, so eight ends, for each layer
+        assertEquals(32, mesh.guides.size)
+        assertEquals(listOf(0, 8, 24, 32), listOf(0, 1, 3, 4).map(mesh::firstGuide))
+        assertEquals(setOf(4f), mesh.guides.slice(8 until 16).map { mesh.positions[it * 3 + 1] }.toSet())
     }
 
     @Test
@@ -89,7 +94,7 @@ class PrintMeshTest {
         // Seen from above with y going up, this corner piece is wide at the bottom and extends upwards on the left.
         val mesh = buildPrintMesh(shape(floatArrayOf(0f, 0f, 10f, 0f, 10f, 2f, 2f, 2f, 2f, 10f, 0f, 10f)))!!
         // Seen from above in the scene, up is towards negative z.
-        val top = mesh.triangles().filter { it.normal[1] > 0.99f }
+        val top = mesh.triangles().filter { it.tone == TOP_TONE }
         assertTrue(top.none { it.middle[0] > 0 && it.middle[2] < 0 })
         assertTrue(top.any { it.middle[0] < 0 && it.middle[2] < 0 })
     }

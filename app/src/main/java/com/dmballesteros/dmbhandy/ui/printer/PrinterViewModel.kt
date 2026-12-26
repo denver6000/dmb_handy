@@ -1,6 +1,5 @@
 package com.dmballesteros.dmbhandy.ui.printer
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dmballesteros.dmbhandy.data.files.DownloadFailure
@@ -15,7 +14,9 @@ import com.dmballesteros.dmbhandy.data.printer.PrinterStatus
 import com.dmballesteros.dmbhandy.data.printer.ShapeProgress
 import com.dmballesteros.dmbhandy.data.printer.reconnecting
 import com.dmballesteros.dmbhandy.data.profile.PrinterProfileRepository
-import com.dmballesteros.dmbhandy.navigation.PrinterRoute
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -38,7 +39,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
-import javax.inject.Inject
 
 private const val MAX_LOG_LINES = 200
 
@@ -96,14 +96,16 @@ sealed interface PrintViewState {
 }
 
 /** One printer: its live status and camera, and a log of every packet. Connects while the page is open. */
-@HiltViewModel
-class PrinterViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+@HiltViewModel(assistedFactory = PrinterViewModel.Factory::class)
+class PrinterViewModel @AssistedInject constructor(
+    @Assisted private val profileId: Long,
     private val profiles: PrinterProfileRepository,
     private val printers: PrinterRepository,
 ) : ViewModel() {
-    // Navigation stores each route argument under its property name.
-    private val profileId: Long = checkNotNull(savedStateHandle[PrinterRoute::profileId.name])
+    @AssistedFactory
+    interface Factory {
+        fun create(profileId: Long): PrinterViewModel
+    }
 
     private val _state = MutableStateFlow(PrinterUiState(status = ConnectionStatus.Connecting))
     private val connectionAttempts = MutableStateFlow(0)
@@ -198,13 +200,13 @@ class PrinterViewModel @Inject constructor(
     fun retryPrint() = printAttempts.update { it + 1 }
 
     private fun loadPrint(job: PrintJob): Flow<PrintViewState> = flow {
-        emit(PrintViewState.Loading("Getting the G-codeâ€¦"))
+        emit(PrintViewState.Loading("Getting the G-code…"))
         emitAll(
             printers.printShape(profileId, job, onTrace = ::log).map { progress ->
                 when (progress) {
                     is ShapeProgress.Downloading ->
-                        PrintViewState.Loading("Getting the G-codeâ€¦ %.1f MB".format(progress.bytes / 1e6))
-                    ShapeProgress.Reading -> PrintViewState.Loading("Working out the shapeâ€¦")
+                        PrintViewState.Loading("Getting the G-code… %.1f MB".format(progress.bytes / 1e6))
+                    ShapeProgress.Reading -> PrintViewState.Loading("Working out the shape…")
                     is ShapeProgress.Ready -> PrintViewState.Ready(progress.shape, progress.mesh)
                     ShapeProgress.Empty -> PrintViewState.Failed("This file has no shape to show.")
                 }

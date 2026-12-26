@@ -1,19 +1,7 @@
 package com.dmballesteros.dmbhandy.ui.printer
 
-import com.dmballesteros.dmbhandy.data.printer.AmsUnit
-
-/** Bambu's own apps show these levels as letters, from A for the driest. Null when the AMS doesn't measure it. */
-internal fun humidityText(level: Int?): String? = when (level) {
-    5 -> "Very dry (A)"
-    4 -> "Dry (B)"
-    3 -> "Humid (C), check the desiccant"
-    2 -> "Very humid (D), check the desiccant"
-    1 -> "Wet (E), check the desiccant"
-    else -> null
-}
-
-/** "AMS" when there is only one, otherwise "AMS 1", "AMS 2" and so on. */
-internal fun unitName(unit: AmsUnit, all: List<AmsUnit>) = if (all.size == 1) "AMS" else "AMS ${all.indexOf(unit) + 1}"
+internal fun formatMinutes(minutes: Int) =
+    if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min"
 
 /** Turns the printer's RRGGBBAA into the AARRGGBB that Android uses. Null if it isn't a colour. */
 internal fun argbOf(rrggbbaa: String?): Int? {

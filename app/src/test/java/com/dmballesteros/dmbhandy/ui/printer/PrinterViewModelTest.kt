@@ -1,6 +1,5 @@
 package com.dmballesteros.dmbhandy.ui.printer
 
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.dmballesteros.dmbhandy.data.camera.WatchCamera
 import com.dmballesteros.dmbhandy.data.files.DownloadFailure
@@ -54,7 +53,7 @@ class PrinterViewModelTest {
     private val viewModel by lazy {
         val limiter = PushAllLimiter { dispatcher.scheduler.currentTime }
         PrinterViewModel(
-            SavedStateHandle(mapOf("profileId" to 1L)),
+            1L,
             profiles,
             PrinterRepository(profiles, client.connect, camera.watch, limiter, files.download, files.temp),
         )
