@@ -54,6 +54,13 @@ class ControlsTest {
     }
 
     @Test
+    fun `tapping Stop twice does not stop the print`() {
+        val stop = KEYS[1]
+        assertTrue(KEEP_KEY.left <= stop.left && KEEP_KEY.right >= stop.right && KEEP_KEY.top <= stop.top && KEEP_KEY.bottom >= stop.bottom)
+        assertTrue(KEYS[2].left > KEEP_KEY.right)
+    }
+
+    @Test
     fun `keys stick out towards you`() {
         for ((focus, _) in views) focus.print.face.out.let {
             assertEquals(1f, it dot it, 0.001f)

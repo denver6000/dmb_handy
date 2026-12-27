@@ -35,7 +35,11 @@ data class PrinterPage(
     val isOpen get() = model == PrinterModel.A1 || model == PrinterModel.A1Mini
     val isPrinting get() = status?.job != null
     val isPaused get() = status?.printState == PAUSED
+    val canStop get() = status?.canStop == true
     val hasShape get() = ready != null
+
+    /** What a question about stopping is about. Another print needs a new question. */
+    val stoppable: Any? get() = status?.takeIf { it.canStop }?.let { it.job ?: it.printState }
 
     /** Null when the printer didn't say. */
     val isLightOn get() = status?.isLightOn

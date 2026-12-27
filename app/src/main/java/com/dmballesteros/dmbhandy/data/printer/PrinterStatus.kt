@@ -36,6 +36,9 @@ data class PrinterStatus(
     /** The light inside the printer. */
     @Transient val isLightOn: Boolean? = null,
 ) {
+    /** Also while the printer still prepares, when there is no [job] yet. */
+    val canStop: Boolean get() = printState in PRINTING || printState == "PREPARE"
+
     /** Null unless something is printing. While the printer still prepares, its file may not be there yet. */
     val job: PrintJob?
         get() = if (printState in PRINTING && !(gcodeFile.isNullOrBlank() && printName.isNullOrBlank())) {

@@ -101,6 +101,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dmballesteros.dmbhandy.ui.printer.PrintViewState
 import com.dmballesteros.dmbhandy.R
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry.Direction
+import com.dmballesteros.dmbhandy.data.printer.PrintCommand
 import com.dmballesteros.dmbhandy.data.printer.PrinterModel
 import com.dmballesteros.dmbhandy.ui.edit.EditPrinterUiState
 import com.dmballesteros.dmbhandy.ui.edit.EditPrinterViewModel
@@ -125,7 +126,7 @@ import kotlin.math.roundToInt
 class PrinterActions(
     val retry: () -> Unit = {}, val retryCamera: () -> Unit = {}, val retryPrint: () -> Unit = {}, val forget: () -> Unit = {},
     /** Whether the printer did it. */
-    val switchLight: suspend (isOn: Boolean) -> Boolean = { false },
+    val switchLight: suspend (isOn: Boolean) -> Boolean = { false }, val control: suspend (PrintCommand) -> Boolean = { false },
 )
 
 /** The home page: every printer in one 3D room, each with its own live connection. */
@@ -147,7 +148,7 @@ fun WorkshopScreen(
             val state by printer.state.collectAsStateWithLifecycle()
             val print by printer.print.collectAsStateWithLifecycle()
             val camera = if (watched == profile.id) printer.camera.collectAsStateWithLifecycle().value else CameraState.Off
-            actions[profile.id] = PrinterActions(printer::retry, printer::retryCamera, printer::retryPrint, printer::forget, printer::switchLight)
+            actions[profile.id] = PrinterActions(printer::retry, printer::retryCamera, printer::retryPrint, printer::forget, printer::switchLight, printer::control)
             PrinterPage(profile.id, profile.name, PrinterModel.fromSerial(profile.serial), state, print, camera, profile.host, profile.serial)
         }
     }
@@ -516,7 +517,7 @@ internal fun Workshop(
             NearPanels(
                 page, focus, panel, isSmall, ::camera, { zoom.value * (1 - alone.value) }, { close.value }, { time.floatValue }, { spin.floatValue * 5 },
                 canTouch = !isAlone && near != null, card = remember { CardTurn(flip, scope) { turnCard(it) } }, form = editForm, actions = editActions,
-                shownLayer, onLayer = { shownLayer = it }, onRetryPrint = actionsFor(page.id).retryPrint, onLight = actionsFor(page.id).switchLight,
+                shownLayer, onLayer = { shownLayer = it }, printer = actionsFor(page.id),
                 onOpen = { panel = it; isVideoLarge = false },
                 onRemove = {
                     isRemoving = true
@@ -690,7 +691,7 @@ private fun panelsBelowVideo(statusBar: Int, density: Float, width: Float) = sta
 private fun BoxScope.NearPanels(
     page: PrinterPage, focus: Focus, open: PanelName?, isFlat: Boolean, camera: () -> RoomCamera, zoom: () -> Float, close: () -> Float,
     time: () -> Float, turn: () -> Float, canTouch: Boolean, card: CardTurn, form: EditPrinterUiState, actions: EditActions,
-    shownLayer: Int?, onLayer: (Int?) -> Unit, onRetryPrint: () -> Unit, onLight: suspend (Boolean) -> Boolean, onOpen: (PanelName) -> Unit, onRemove: () -> Unit,
+    shownLayer: Int?, onLayer: (Int?) -> Unit, printer: PrinterActions, onOpen: (PanelName) -> Unit, onRemove: () -> Unit,
 ) {
     val density = LocalDensity.current.density
     val scale = camera().scale
@@ -699,10 +700,12 @@ private fun BoxScope.NearPanels(
     fun view() = if (isFlat) flat.camera else camera()
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(notice) {
-        delay(if (notice?.endsWith("…") == true) 6000 else 2500) // … is still busy, and gets its own end
+        delay(if (notice?.endsWith("…") == true) 16_000 else 3000) // … is still busy, and gets its own end
         notice = null
     }
     val showsBack by remember(card) { derivedStateOf { isBack(card.angle) } }
+    // Another print, or the other side of the card, takes the question away.
+    var asksStop by remember(page.id, page.stoppable, showsBack) { mutableStateOf(false) }
     val isTurning by remember(card) { derivedStateOf { card.isMoving } }
     val isCardStill by remember(card, close) { derivedStateOf { close() == 1f && !card.isMoving } }
     for ((name, panel) in listOf(PanelName.Print to if (isFlat) flat.print else focus.print, PanelName.Ams to if (isFlat) flat.ams else focus.ams)) {
@@ -728,8 +731,8 @@ private fun BoxScope.NearPanels(
                 PanelName.Print -> when {
                     isOpen && hasDetails -> DetailsOpen(page, form, isCardStill, actions, time, onTurn = card::turn, onRemove)
                     hasDetails -> DetailsFar(page)
-                    isOpen -> PrintPanelOpen(page, notice, time)
-                    else -> PrintPanelFar(page, shownLayer, notice)
+                    isOpen -> PrintPanelOpen(page, if (asksStop) "$STOP_QUESTION $STOP_WARNING" else notice, time)
+                    else -> PrintPanelFar(page, shownLayer, notice, asksStop)
                 }
                 PanelName.Ams -> if (isOpen) AmsPanelOpen(page, time, turn) else AmsPanelFar(page)
             }
@@ -776,15 +779,15 @@ private fun BoxScope.NearPanels(
                 onLayer(it)
             }
             val button = smallButton(page, shownLayer)
-            if (button != null && notice == null) TouchBox(
+            if (button != null && notice == null && !asksStop) TouchBox(
                 SMALL_BUTTON.run { corners(left, top - 4, right, bottom + 10) }, swipe, if (button == "Live") "Back to the live layer" else button,
-            ) { if (page.print is PrintViewState.Failed) onRetryPrint() else onLayer(null) }
+            ) { if (page.print is PrintViewState.Failed) printer.retryPrint() else onLayer(null) }
         }
-        val message = notice ?: page.layerMessage(shownLayer)
+        val message = if (asksStop) "$STOP_QUESTION $STOP_WARNING" else notice ?: page.layerMessage(shownLayer)
         Placed(corners(BAR_LEFT, 224f, 200f, 250f), 0f) {
             Box(Modifier.semantics { contentDescription = message; liveRegion = LiveRegionMode.Polite })
         }
-        CardKeys(page, ::place, ::view, { if (isBack(card.angle)) 0f else seen() }, canTouch && (open == null || isOpen && close() == 1f), swipe, onLight) { notice = it }
+        CardKeys(page, ::place, ::view, { if (isBack(card.angle)) 0f else seen() }, canTouch && (open == null || isOpen && close() == 1f), swipe, printer, asksStop, { asksStop = it }) { notice = it }
     }
 }
 

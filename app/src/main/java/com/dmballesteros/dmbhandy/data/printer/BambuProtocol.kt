@@ -18,6 +18,9 @@ object BambuProtocol {
         """{"system":{"sequence_id":"2","command":"ledctrl","led_node":"chamber_light","led_mode":"${if (isOn) "on" else "off"}",""" +
             """"led_on_time":500,"led_off_time":500,"loop_times":1,"interval_time":1000}}"""
 
+    /** Community docs say that "param" is always empty. */
+    fun print(command: PrintCommand) = """{"print":{"sequence_id":"3","command":"${command.name.lowercase()}","param":""}}"""
+
     /** Where the printer sends its status. */
     fun reportTopic(serial: String) = "device/$serial/report"
 

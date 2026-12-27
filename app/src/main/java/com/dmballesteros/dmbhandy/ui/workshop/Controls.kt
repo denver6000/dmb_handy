@@ -18,11 +18,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -37,6 +36,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import com.dmballesteros.dmbhandy.ui.printer.PrintViewState
+import com.dmballesteros.dmbhandy.data.printer.PrintCommand
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -121,22 +121,62 @@ internal fun PrinterPage.layerMessage(shownLayer: Int?): String = when {
     else -> "Nothing is printing"
 }
 
+/** While asking whether to stop. This covers the Stop key, so tapping that twice by accident doesn't stop anything. */
+internal val KEEP_KEY = KEYS[0].copy(right = KEYS[1].right)
+
+private class CardKey(val area: Area, val sign: Sign, val name: String, val look: KeyLook, val label: String = name, val onPress: () -> Unit)
+
 /** Draws the keys on the [card], and lets you press them. [swipe] turns the card, which also works from a key. */
 @Composable
 internal fun CardKeys(
     page: PrinterPage, card: () -> Panel, camera: () -> RoomCamera, alpha: () -> Float, canTouch: Boolean, swipe: Modifier,
-    onLight: suspend (isOn: Boolean) -> Boolean, onNotice: (String?) -> Unit,
+    printer: PrinterActions, asksStop: Boolean, onAskStop: (Boolean) -> Unit, onNotice: (String?) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    var isSwitching by remember { mutableStateOf(false) }
-    val pause = remember { MutableInteractionSource() }
-    val stop = remember { MutableInteractionSource() }
-    val light = remember { MutableInteractionSource() }
-    val pauseAt = keyDepth(pause)
-    val stopAt = keyDepth(stop)
-    val lightAt = keyDepth(light)
-    val pauseName = if (page.isPaused) "Resume" else "Pause"
+    val busy = remember { mutableStateSetOf<String>() }
+
+    /** Shows [doing] until the printer says that it's done. Each key waits by itself, so you can stop while it's pausing. */
+    fun send(key: String, doing: String, failed: String, action: suspend () -> Boolean) {
+        if (!busy.add(key)) return
+        onNotice(doing)
+        scope.launch {
+            try {
+                onNotice(if (action()) null else failed)
+            } finally {
+                busy.remove(key)
+            }
+        }
+    }
+
+    val keys = if (asksStop) listOf(
+        CardKey(KEEP_KEY, Sign.Back, "Don’t stop", UNLIT_LOOK) { onAskStop(false) },
+        CardKey(KEYS[2], Sign.Stop, "Stop it", CONFIRM_LOOK, "Stop the print") {
+            onAskStop(false)
+            send("stop", "Stopping…", "No answer. Check the printer") { printer.control(PrintCommand.Stop) }
+        },
+    ) else listOf(
+        CardKey(KEYS[0], if (page.isPaused) Sign.Play else Sign.Pause, if (page.isPaused) "Resume" else "Pause", PAUSE_LOOK.unless(page.isPrinting)) {
+            when {
+                !page.isPrinting -> onNotice(if (page.canStop) "The print hasn’t started yet" else "Nothing is printing")
+                page.isPaused -> send("pause", "Resuming…", "No answer. Check the printer") { printer.control(PrintCommand.Resume) }
+                else -> send("pause", "Pausing…", "No answer. Check the printer") { printer.control(PrintCommand.Pause) }
+            }
+        },
+        CardKey(KEYS[1], Sign.Stop, "Stop", STOP_LOOK.unless(page.canStop)) {
+            if (!page.canStop) onNotice("Nothing is printing") else if ("stop" !in busy) onAskStop(true)
+        },
+        // It only lights up when the printer says that its light is on.
+        CardKey(
+            KEYS[2], Sign.Light, "Light", if (page.isLightOn == true) LIT_LOOK else UNLIT_LOOK,
+            "Light" + when (page.isLightOn) { true -> ", on"; false -> ", off"; null -> "" },
+        ) {
+            val isOn = page.isLightOn != true
+            send("light", if (isOn) "Turning the light on…" else "Turning the light off…", "The light didn’t respond") { printer.switchLight(isOn) }
+        },
+    )
+    val sources = remember(asksStop) { List(3) { MutableInteractionSource() } }
+    val depths = sources.map { keyDepth(it) }
 
     val painter = remember { KeyPainter() }
     Canvas(Modifier.fillMaxSize()) {
@@ -148,44 +188,22 @@ internal fun CardKeys(
             val canvas = it.nativeCanvas
             painter.start(canvas, view)
             if (seen < 1f) canvas.saveLayerAlpha(0f, 0f, size.width, size.height, (seen * 255).toInt())
-            val draws = listOf(
-                { painter.key(face, KEYS[0], pauseAt.value, if (page.isPaused) Sign.Play else Sign.Pause, pauseName, PAUSE_LOOK.unless(page.isPrinting)) },
-                { painter.key(face, KEYS[1], stopAt.value, Sign.Stop, "Stop", STOP_LOOK.unless(page.isPrinting)) },
-                { painter.key(face, KEYS[2], lightAt.value, Sign.Light, "Light", if (page.isLightOn == true) LIT_LOOK else UNLIT_LOOK) },
-            )
             // From the furthest to the nearest, as the nearer ones may cover the others
-            for (i in draws.indices.sortedByDescending { i -> view.toView(face.at(KEYS[i].left, 0f)).z }) draws[i]()
+            for (i in keys.indices.sortedByDescending { i -> view.toView(face.at(keys[i].area.left, 0f)).z }) {
+                keys[i].run { painter.key(face, area, depths[i].value, sign, name, look) }
+            }
             if (seen < 1f) canvas.restore()
         }
     }
     if (!canTouch) return
 
-    // TODO: Pause and Stop don't send anything yet, so pressing one says that.
-    fun press(name: String) {
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        onNotice(if (page.isPrinting) "$name isn’t connected yet" else "Nothing is printing")
-    }
-    // The key only lights up when the printer says that its light is on.
-    fun pressLight() {
-        if (isSwitching) return
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        isSwitching = true
-        val isOn = page.isLightOn != true
-        onNotice(if (isOn) "Turning the light on…" else "Turning the light off…")
-        scope.launch {
-            try {
-                onNotice(if (onLight(isOn)) null else "The light didn’t respond")
-            } finally {
-                isSwitching = false
-            }
+    val least = 48 * LocalDensity.current.density // some keys look a little smaller, on an A1
+    keys.forEachIndexed { i, key ->
+        TouchBox({ camera().cornersOf(card().face, key.area, KEY_THICK) }, swipe, key.label, least, source = sources[i]) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            key.onPress()
         }
     }
-    val least = 48 * LocalDensity.current.density // some keys look a little smaller, on an A1
-    fun corners(key: Area): () -> List<Offset>? = { camera().cornersOf(card().face, key, KEY_THICK) }
-    val lightState = when (page.isLightOn) { true -> ", on"; false -> ", off"; null -> "" }
-    TouchBox(corners(KEYS[0]), swipe, "$pauseName, not available yet", least, source = pause) { press(pauseName) }
-    TouchBox(corners(KEYS[1]), swipe, "Stop, not available yet", least, source = stop) { press("Stop") }
-    TouchBox(corners(KEYS[2]), swipe, "Light$lightState", least, source = light, onClick = ::pressLight)
 }
 
 /** The part of the progress bar that you drag. [matrix] puts the card on the screen. */
@@ -239,7 +257,7 @@ private fun Face.rounded(area: Area, radius: Float, n: Float): List<Point3> {
 private val TEXT = rgb(0xF1F3F4)
 private val AMBER = rgb(0xFFB23E)
 
-private enum class Sign { Pause, Play, Stop, Light }
+private enum class Sign { Pause, Play, Stop, Light, Back }
 
 private class KeyLook(val face: Int, val side: Int, val edge: Int, val ink: Int) {
     /** Greyed out when there is nothing to use it for. */
@@ -249,6 +267,7 @@ private class KeyLook(val face: Int, val side: Int, val edge: Int, val ink: Int)
 
 private val PAUSE_LOOK = KeyLook(rgb(0xDEE3E7), rgb(0x848F97), rgb(0xFFFFFF), rgb(0x15181B))
 private val STOP_LOOK = KeyLook(rgb(0x341D1C), rgb(0x7A302A), rgb(0xFF9688), rgb(0xFFB3A3))
+private val CONFIRM_LOOK = KeyLook(rgb(0xB5392D), rgb(0x74231B), rgb(0xFFB3A3), rgb(0xFFFFFF))
 private val LIT_LOOK = KeyLook(rgb(0x302818), rgb(0x966824), AMBER, rgb(0xFFCD78))
 private val UNLIT_LOOK = KeyLook(rgb(0x1D2328), rgb(0x434D55), rgb(0x8E9BA5), TEXT)
 
@@ -341,6 +360,12 @@ private class KeyPainter {
                 canvas.drawPath(path, fill)
             }
             Sign.Stop -> canvas.drawRoundRect(5f, 5f, 19f, 19f, 2f, 2f, fill)
+            Sign.Back -> {
+                path.rewind()
+                path.moveTo(9f, 5f); path.lineTo(4f, 10f); path.lineTo(9f, 15f)
+                path.moveTo(4f, 10f); path.lineTo(15f, 10f); path.cubicTo(21.5f, 10f, 21.5f, 19f, 15f, 19f); path.lineTo(11f, 19f)
+                canvas.drawPath(path, line)
+            }
             Sign.Light -> {
                 path.rewind()
                 path.moveTo(9f, 18f); path.lineTo(15f, 18f); path.moveTo(10f, 21f); path.lineTo(14f, 21f)

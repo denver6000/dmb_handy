@@ -197,6 +197,9 @@ private fun LayerBar(page: PrinterPage, shownLayer: Int?) = Canvas(Modifier.fill
     }
 }
 
+internal const val STOP_QUESTION = "Stop this print?"
+internal const val STOP_WARNING = "You can’t continue it later."
+
 internal fun smallButton(page: PrinterPage, shownLayer: Int?): String? = when {
     page.print is PrintViewState.Failed -> "Try again"
     shownLayer != null -> "Live"
@@ -205,7 +208,7 @@ internal fun smallButton(page: PrinterPage, shownLayer: Int?): String? = when {
 
 /** The print panel as seen from the printer, with few and large words. [BAR_MIDDLE] and others say what you can touch. */
 @Composable
-internal fun PrintPanelFar(page: PrinterPage, shownLayer: Int?, notice: String?) = Box(Modifier.fillMaxSize().padding(horizontal = BAR_LEFT.dp)) {
+internal fun PrintPanelFar(page: PrinterPage, shownLayer: Int?, notice: String?, asksStop: Boolean) = Box(Modifier.fillMaxSize().padding(horizontal = BAR_LEFT.dp)) {
     if (!page.isOnline) {
         Column(Modifier.fillMaxSize().padding(top = 18.dp, bottom = 22.dp), Arrangement.SpaceBetween) {
             Box(Modifier.align(Alignment.End)) { ZoomIcon() }
@@ -224,6 +227,13 @@ internal fun PrintPanelFar(page: PrinterPage, shownLayer: Int?, notice: String?)
     if (page.isPrinting) {
         Text(if (page.isPaused) "Paused" else page.timeLeft ?: "–", Modifier.offset(y = 131.dp), color = INK, style = numbers(44, 48), maxLines = 1)
         Box(Modifier.offset(y = (BAR_MIDDLE - 22).dp)) { LayerBar(page, shownLayer) }
+    }
+    if (asksStop) {
+        Column(Modifier.offset(y = 222.dp).fillMaxWidth()) {
+            Text(STOP_QUESTION, color = INK, style = numbers(42, 46), maxLines = 1)
+            Text(STOP_WARNING, color = SOFT_INK, style = textStyle(25, 34, 500), maxLines = 1)
+        }
+        return@Box
     }
     val button = smallButton(page, shownLayer).takeIf { notice == null }
     val message = notice ?: page.layerMessage(shownLayer).takeIf { page.isPrinting }
@@ -274,7 +284,7 @@ internal fun PrintPanelOpen(page: PrinterPage, notice: String?, time: () -> Floa
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             Text(notice ?: if (page.isPrinting) "Layer ${page.layer} of ${page.layers}" else "Nothing is printing", color = INK, style = textStyle(15, 20, 500))
-            Text(page.filament, color = SOFT_INK, style = textStyle(15, 20, 500), maxLines = 1)
+            if (notice == null) Text(page.filament, color = SOFT_INK, style = textStyle(15, 20, 500), maxLines = 1)
         }
         ProgressBar(if (page.isPrinting) page.percent else 0, page.color, 14)
     }

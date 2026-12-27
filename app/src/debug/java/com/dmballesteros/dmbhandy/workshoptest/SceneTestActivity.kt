@@ -19,6 +19,7 @@ import com.dmballesteros.dmbhandy.data.gcode.readPrintFile
 import com.dmballesteros.dmbhandy.data.printer.AmsSlot
 import com.dmballesteros.dmbhandy.data.printer.AmsStatus
 import com.dmballesteros.dmbhandy.data.printer.AmsUnit
+import com.dmballesteros.dmbhandy.data.printer.PrintCommand
 import com.dmballesteros.dmbhandy.data.printer.PrinterModel
 import com.dmballesteros.dmbhandy.data.printer.PrinterStatus
 import com.dmballesteros.dmbhandy.data.profile.AccessCodeResult
@@ -81,8 +82,9 @@ class SceneTestActivity : ComponentActivity() {
         val editor = remember { EditPrinterViewModel(store) }
         val editState by editor.state.collectAsState()
         val scope = rememberCoroutineScope()
+        var states by remember { mutableStateOf(mapOf(1L to "RUNNING", 2L to "RUNNING")) }
         var lights by remember { mutableStateOf(mapOf(1L to true, 2L to false)) }
-        val samples = samplePrinters(print, lights).associateBy { it.id }
+        val samples = samplePrinters(print, lights, states).associateBy { it.id }
         val pages = store.profiles.collectAsState().value.map {
             val page = samples[it.id] ?: PrinterPage(it.id, it.name, PrinterModel.fromSerial(it.serial), PrinterUiState(status = ConnectionStatus.Connecting))
             page.copy(name = it.name, host = it.host, serial = it.serial)
@@ -91,9 +93,17 @@ class SceneTestActivity : ComponentActivity() {
             pages, places, onSavePlaces = { places = it }, form = state,
             addActions = remember { AddActions(form::reset, form::onFieldChange, form::next, form::back) }, editForm = editState,
             editActions = remember { EditActions(editor::edit, editor::onFieldChange, editor::save, editor::reset) { scope.launch { store.delete(it) } } },
-            // The pretend P1S switches its light, and the A1 never answers.
+            // The pretend P1S does what it is told, and the A1 never answers.
             actionsFor = { id ->
-                PrinterActions(switchLight = { isOn ->
+                PrinterActions(control = { command ->
+                    delay(if (id == 1L) 1500 else 15_000)
+                    if (id == 1L) states += id to when (command) {
+                        PrintCommand.Pause -> "PAUSE"
+                        PrintCommand.Resume -> "RUNNING"
+                        PrintCommand.Stop -> "FAILED"
+                    }
+                    id == 1L
+                }, switchLight = { isOn ->
                     delay(if (id == 1L) 800 else 5000)
                     if (id == 1L) lights += id to isOn
                     id == 1L
@@ -129,11 +139,11 @@ private class PretendStore : PrinterProfileRepository {
     override suspend fun accessCode(id: Long) = AccessCodeResult.MustReenter
 }
 
-private fun samplePrinters(print: PrintViewState, lights: Map<Long, Boolean>): List<PrinterPage> {
+private fun samplePrinters(print: PrintViewState, lights: Map<Long, Boolean>, states: Map<Long, String>): List<PrinterPage> {
     fun printing(vararg spools: Pair<String, String>, trayNow: Int, unit: AmsUnit, id: Long) = PrinterUiState(
         status = ConnectionStatus.Connected,
         printer = PrinterStatus(
-            nozzleTemp = 220.0, bedTemp = 60.0, progress = 58, remainingMinutes = 95, layer = 120, totalLayers = 240, printState = "RUNNING",
+            nozzleTemp = 220.0, bedTemp = 60.0, progress = 58, remainingMinutes = 95, layer = 120, totalLayers = 240, printState = states[id],
             gcodeFile = "Benchy.gcode.3mf", printName = "Benchy", nozzleTarget = 220.0, bedTarget = 60.0, isLightOn = lights[id],
             ams = AmsStatus(listOf(unit.copy(slots = spools.mapIndexed { i, (type, color) -> AmsSlot(i, type, color) })), trayNow),
         ),

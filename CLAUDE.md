@@ -63,7 +63,9 @@ I'm building this to learn the ins and outs, not only to get a finished app.
   colour to its panel (`Outlines.kt`). They replace the dots of the design boards. Nearer objects cover them.
 - Light switches the printer's light with `system.ledctrl`, over the open MQTT connection. It waits up to 5 seconds for
   the printer to report the new state, and says so if that never comes. A press without a connection is never sent later.
-- Pause and Stop don't send anything yet, and say so when pressed.
+- Pause, Resume and Stop send `print.pause`, `print.resume` and `print.stop`, and wait up to 15 seconds for the printer's
+  `gcode_state` to change. Pause goes right away. Stop asks first, on the card, with "Don't stop" where Stop was, so a
+  double tap is harmless. The docs suggest QoS 1, but we send QoS 0 and trust only the status.
 - The print is one mesh with its layers stored from the bottom up. Showing fewer layers means drawing only the
   first part of it. The debug build has a second icon, "Handy 3D test", which never contacts a printer.
 
@@ -105,9 +107,11 @@ three logins have been tested from the app.
   16-byte header that starts with its size, then a JPEG. Not checked: the rest of the header, the picture
   rate, and what a wrong code does.
 
-### Light on the real printer (2026-12-27, from the Android app, nothing printing)
+### Commands on the real printer (2026-12-27, from the Android app, in Developer Mode)
 
-- `system.ledctrl` with `led_node` `chamber_light` switched the light of our P1S, in Developer Mode.
+- `print.pause`, `print.resume` and `print.stop` worked during a real print, sent with QoS 0. How long the printer takes to
+  report the new state wasn't measured, so the 15 second limit is still a guess.
+- `system.ledctrl` with `led_node` `chamber_light` switched the light of our P1S, while nothing was printing.
 - With the light on, `lights_report` had `chamber_light` as `on`: the key was lit while the camera showed a lit inside.
 
 ### Observed over FTPS (2026-12-26, one print, `spike/ftps_gcode.py` on a computer)

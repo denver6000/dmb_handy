@@ -9,6 +9,7 @@ import com.dmballesteros.dmbhandy.data.mqtt.IncomingPacket
 import com.dmballesteros.dmbhandy.data.mqtt.MqttFailure
 import com.dmballesteros.dmbhandy.data.mqtt.PacketCodec
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry
+import com.dmballesteros.dmbhandy.data.printer.PrintCommand
 import com.dmballesteros.dmbhandy.data.printer.PrinterRepository
 import com.dmballesteros.dmbhandy.data.printer.PrinterStatus
 import com.dmballesteros.dmbhandy.data.printer.PushAllLimiter
@@ -192,6 +193,62 @@ class PrinterViewModelTest {
         advance(5_001)
         assertEquals(false, answer())
         assertEquals(1, lightCommands().size) // and not sent again
+    }
+
+    private fun give(command: PrintCommand): () -> Boolean? {
+        var answer: Boolean? = null
+        CoroutineScope(dispatcher).launch { answer = viewModel.control(command) }
+        return { answer }
+    }
+
+    private fun printCommands() = client.calls.filter { """{"print":""" in it }
+
+    private fun state(name: String) = client.report("""{"print":{"gcode_state":"$name"}}""")
+
+    @Test
+    fun `pause, resume and stop are done once the printer says so`() {
+        showPage()
+        state("RUNNING")
+        for ((command, word, state) in listOf(
+            Triple(PrintCommand.Pause, "pause", "PAUSE"), Triple(PrintCommand.Resume, "resume", "RUNNING"), Triple(PrintCommand.Stop, "stop", "FAILED"),
+        )) {
+            val answer = give(command)
+            assertEquals("""publish device/$SERIAL/request {"print":{"sequence_id":"3","command":"$word","param":""}}""", printCommands().last())
+            client.report("""{"print":{"nozzle_temper":210.0}}""")
+            assertNull(answer())
+            state(state)
+            assertEquals(true, answer())
+        }
+        assertEquals(3, printCommands().size)
+    }
+
+    @Test
+    fun `a stop that nobody answers has failed, and is not sent again`() {
+        showPage()
+        state("RUNNING")
+        val answer = give(PrintCommand.Stop)
+        advance(14_000)
+        assertNull(answer())
+        advance(1_001)
+        assertEquals(false, answer())
+        advance(600_000)
+        assertEquals(1, printCommands().size)
+    }
+
+    @Test
+    fun `losing the connection does not count as stopped, and a late stop is never sent`() {
+        showPage()
+        state("RUNNING")
+        val answer = give(PrintCommand.Stop)
+        client.incoming.close(MqttFailure.ConnectionLost(IOException()))
+        assertNull(answer())
+        assertEquals(false, give(PrintCommand.Stop)()) // while there is no connection
+        advance(2_000)
+        assertEquals(ConnectionStatus.Connected, status)
+        assertNull(answer()) // connected again, but the state isn't known yet
+        advance(14_000)
+        assertEquals(false, answer())
+        assertEquals(1, printCommands().size)
     }
 
     @Test

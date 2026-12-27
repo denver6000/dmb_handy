@@ -9,6 +9,7 @@ import com.dmballesteros.dmbhandy.data.mqtt.MqttFailure
 import com.dmballesteros.dmbhandy.data.mqtt.TraceEntry
 import com.dmballesteros.dmbhandy.data.printer.BambuProtocol
 import com.dmballesteros.dmbhandy.data.printer.CannotConnect
+import com.dmballesteros.dmbhandy.data.printer.PrintCommand
 import com.dmballesteros.dmbhandy.data.printer.PrintJob
 import com.dmballesteros.dmbhandy.data.printer.PrinterRepository
 import com.dmballesteros.dmbhandy.data.printer.PrinterStatus
@@ -55,7 +56,10 @@ private const val CAMERA_LINGER_MILLIS = 5_000L
 private const val STATUS_LINGER_MILLIS = 5 * 60 * 1000L
 
 // The printer's reports can be a few seconds apart.
-private const val ANSWER_LIMIT_MILLIS = 5_000L
+private const val LIGHT_LIMIT_MILLIS = 5_000L
+
+// It may first finish a move. How long that takes on a real printer isn't known yet.
+private const val PRINT_LIMIT_MILLIS = 15_000L
 
 /** What the user can do about a problem with the connection. */
 enum class ProblemKind { Unreachable, WrongPrinter, WrongCode, Other }
@@ -166,15 +170,21 @@ class PrinterViewModel @AssistedInject constructor(
     /** For problems that don't go away by themselves. The others are retried without this. */
     fun retry() = connectionAttempts.update { it + 1 }
 
+    /** Switches the light inside the printer. True once it says that it did. */
+    suspend fun switchLight(isOn: Boolean): Boolean = send(BambuProtocol.light(isOn), LIGHT_LIMIT_MILLIS) { it.isLightOn == isOn }
+
+    /** Pauses, resumes or stops the print. True once the printer says that it did. */
+    suspend fun control(command: PrintCommand): Boolean = send(BambuProtocol.print(command), PRINT_LIMIT_MILLIS, command::isDone)
+
     /**
-     * Switches the light inside the printer. True once the printer itself says that it did, as MQTT without
-     * confirmations doesn't tell us whether a message arrived.
+     * Sends a command once, and waits until the printer's own status shows the result. MQTT without confirmations
+     * doesn't tell us whether a message arrived.
      */
-    suspend fun switchLight(isOn: Boolean): Boolean {
+    private suspend fun send(command: String, limitMillis: Long, isDone: (PrinterStatus) -> Boolean): Boolean {
         if (_state.value.printer == null) return false
-        return withTimeoutOrNull(ANSWER_LIMIT_MILLIS) {
-            commands.emit(BambuProtocol.light(isOn))
-            _state.first { it.printer?.isLightOn == isOn }
+        return withTimeoutOrNull(limitMillis) {
+            commands.emit(command)
+            _state.first { it.printer?.let(isDone) == true }
         } != null
     }
 
